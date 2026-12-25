@@ -594,6 +594,7 @@ async function health() {
   const h = await api("/api/health"), el = $("#health");
   el.className = "pill " + (h.recorded ? "pill-rec" : h.ok ? "pill-ok" : "pill-bad");
   el.textContent = h.recorded ? `● ${t("rec_pill")}` : h.ok ? `● ${t("ai_ready")}` : h.error === "model_not_installed" ? t("err_model_not_installed") : `● ${t("ai_off")}`;
+  if (!h.ok && !h.recorded) { clearTimeout(health.again); health.again = setTimeout(health, 4000); }  // look again: it may only be busy, or just started
 }
 function applyStatic() {
   document.documentElement.lang = LANG;
