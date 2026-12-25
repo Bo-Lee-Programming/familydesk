@@ -73,11 +73,11 @@ the parts work together, not how often FamilyDesk is right on real families' let
 
 | | FamilyDesk | Same model, plain |
 |---|---|---|
-| Safety words and weekdays right (14 notes) | **13/14** | 8/14 |
+| Safety words and weekdays right (14 notes) | **13/14** | 9/14 |
 | "No / not" kept | 19/20 | 20/20 |
 | Numbers kept | 19/20 | 20/20 |
 
-(**Outdated:** measured Nov 22, not yet rerun after the Dec 24 changes.) Deliberately broken English (negation flipped, number changed, safety word swapped) was caught 33/33 times.
+The plain model turned "maní" (peanut) into "manioc", "amendoim" (peanut) into "almonds", Portuguese "quinta-feira" (Thursday) into "Friday" and Vietnamese "thứ Ba" (Tuesday) into "Wednesday". FamilyDesk's one failure is a Chinese note the model would not translate; the check catches it, and the parent is told the note was left out. The checks do not see every mistake: a Vietnamese note about a child came out as "I don't go on outdoor activities" in both columns, and passed. Deliberately broken English (negation flipped, number changed, safety word swapped) was caught 33/33 times.
 
 **Correction.** Until Dec 24 this page reported "every check right". One of those checks was wrong: our answer key said the 3:30
 conference slot was free, and the app recommended it, although the concert notice says band students must arrive by 3:30. We

@@ -195,7 +195,7 @@ def main():
         R.cap("Her note: Daniel is allergic to peanuts (“maní”).", 0.3)
         R.wait_fast(lambda: (R.click('[data-act="compose"]', 0.2), page.wait_for_selector("#draft .checks", timeout=180000)))
         R.point("#draft .letters")
-        R.cap("In our tests the same AI on its own translated “maní” as “corn”. FamilyDesk locks allergy words and weekdays: “peanuts”.", 6)
+        R.cap("In our tests the same AI on its own turned “maní” (peanuts) into “manioc”. FamilyDesk locks allergy words and weekdays: “peanuts”.", 6)
         R.click('[data-act="close"]', 0.8)
 
         # 5. report card
@@ -225,7 +225,7 @@ def main():
                "<p>The whole week from phone photos, 3 independent runs: <span class='b'>every check right in every run</span> "
                "(paper type, child, letter dates, to-dos, changed date, duplicate, clash, money, forms, report card).</p>"
                "<p>20 parent notes in 4 languages: allergy words and weekdays right <span class='b'>13 of 14</span> — "
-               "the same AI alone: 8 of 14.</p>"
+               "the same AI alone: 9 of 14.</p>"
                "<p style='font-size:19px'>Limits: printed English papers · fictional test data · the parent's sentence can come out in clumsy English.</p>"
                "<p style='font-size:19px'>Built from Nov 8: first the reading engine (NoticeLens), then, from Nov 21, FamilyDesk around it. Dated log in the repository.</p>", 9)
         R.card("<h1>FamilyDesk</h1><p>The school office in your language, on your own computer.</p>", 3.5)
