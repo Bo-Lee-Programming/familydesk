@@ -1,0 +1,173 @@
+{
+  "today": "2026-11-22",
+  "docs": {
+    "trip": {
+      "type": "form",
+      "child": "Daniel Garcia",
+      "items": [
+        {
+          "deadline": "2026-12-01",
+          "kw": [
+            "permission",
+            "slip",
+            "fee"
+          ],
+          "amount": 12.0
+        }
+      ],
+      "fields": [
+        "Student name",
+        "Grade",
+        "Allergies or medical needs",
+        "Parent/guardian phone",
+        "Parent/guardian signature"
+      ],
+      "choices": 2
+    },
+    "trip_fix": {
+      "type": "notice",
+      "child": "Daniel Garcia",
+      "items": [
+        {
+          "deadline": "2026-12-02",
+          "kw": [
+            "permission",
+            "slip"
+          ]
+        }
+      ],
+      "supersedes": "trip"
+    },
+    "lunch": {
+      "type": "bill",
+      "child": "Sofia Garcia",
+      "items": [
+        {
+          "deadline": "2026-12-04",
+          "kw": [
+            "pay",
+            "lunch",
+            "balance"
+          ],
+          "amount": 8.5
+        }
+      ]
+    },
+    "conf": {
+      "type": "form",
+      "child": "Sofia Garcia",
+      "items": [
+        {
+          "deadline": "2026-11-30",
+          "kw": [
+            "conference",
+            "time",
+            "form",
+            "choose"
+          ]
+        }
+      ],
+      "choices": 3,
+      "times": [
+        "15:30",
+        "16:00",
+        "16:30"
+      ]
+    },
+    "bus": {
+      "type": "transport",
+      "child": "Daniel Garcia",
+      "items": [],
+      "events": [
+        {
+          "date": "2026-11-30",
+          "time": "07:05"
+        }
+      ]
+    },
+    "report": {
+      "type": "report_card",
+      "child": "Sofia Garcia",
+      "items": [],
+      "subjects": {
+        "Reading": "2",
+        "Writing": "3",
+        "Math": "3",
+        "Science": "4"
+      }
+    },
+    "concert": {
+      "type": "notice",
+      "child": "Daniel Garcia",
+      "items": [],
+      "events": [
+        {
+          "date": "2026-12-01",
+          "time": "16:00"
+        }
+      ]
+    },
+    "clinic": {
+      "type": "appointment",
+      "child": "Sofia Garcia",
+      "items": [
+        {
+          "deadline": "2026-11-30",
+          "kw": [
+            "visit",
+            "well-child",
+            "appointment"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "date": "2026-11-30",
+          "time": "14:30"
+        }
+      ]
+    },
+    "iep": {
+      "type": "notice",
+      "child": "Daniel Garcia",
+      "items": [
+        {
+          "deadline": "2026-11-30",
+          "kw": [
+            "interpreter"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "date": "2026-12-03",
+          "time": "14:00"
+        }
+      ]
+    },
+    "closed": {
+      "type": "notice",
+      "child": "ALL",
+      "items": []
+    },
+    "blurry": {
+      "type": null,
+      "child": null,
+      "expect_error": "too_blurry"
+    }
+  },
+  "pasted": {
+    "parentsquare_trip.txt": {
+      "child": "Daniel Garcia",
+      "duplicate_of": "trip_fix"
+    }
+  },
+  "expected_week": {
+    "conflict": [
+      "conf 16:00",
+      "concert 16:00"
+    ],
+    "money_due": 20.5,
+    "changes": 1
+  }
+}

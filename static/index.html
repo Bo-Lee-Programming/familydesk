@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FamilyDesk</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">▦</span>
+    <div><h1>FamilyDesk</h1><p class="tag" data-t="tagline"></p></div>
+  </div>
+  <div class="topright">
+    <select id="uilang" aria-label="Language">
+      <option value="en">English</option><option value="es">Español</option><option value="zh">中文</option>
+      <option value="vi">Tiếng Việt</option><option value="pt">Português</option>
+    </select>
+    <span id="health" class="pill">…</span>
+  </div>
+</header>
+<nav>
+  <button data-page="week" data-t="nav_week"></button>
+  <button data-page="inbox" data-t="nav_inbox"></button>
+  <button data-page="calendar" data-t="nav_calendar"></button>
+  <button data-page="replies" data-t="nav_replies"></button>
+  <button data-page="family" data-t="nav_family"></button>
+</nav>
+<main id="main"></main>
+<div id="modal" class="modal" hidden></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

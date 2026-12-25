@@ -1,0 +1,24 @@
+{
+  "parent": "Maria Garcia",
+  "language": "es",
+  "phone": "(555) 014-2290",
+  "address": "1450 Elm Street, Apt 3B, Westbrook",
+  "children": [
+    {
+      "name": "Daniel Garcia",
+      "grade": "7",
+      "school": "Riverside Middle School",
+      "teacher": "Ms. Patel",
+      "birthday": "2014-03-09",
+      "allergies": "peanuts"
+    },
+    {
+      "name": "Sofia Garcia",
+      "grade": "3",
+      "school": "Oak Park Elementary",
+      "teacher": "Mr. Nguyen",
+      "birthday": "2018-07-21",
+      "allergies": ""
+    }
+  ]
+}

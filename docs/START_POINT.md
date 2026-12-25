@@ -1,0 +1,24 @@
+# How FamilyDesk was built (dated)
+
+All work below was done after 2026-11-07, inside the SLAY HACKS 2026 development period.
+
+## Stage 1 (Nov 8 – Nov 13): NoticeLens
+
+A single-paper reader called NoticeLens: photo → transcript → to-dos → quote check → cards next to the
+highlighted notice, "other dates" list, calendar export, blurry-photo and AI-offline handling; a synthetic test set of
+28 single notices; a comparison of three local vision models. In this repository it lives on as the `noticelens/`
+reading engine.
+
+## Stage 2 (from Nov 21): FamilyDesk
+
+Everything else, which is most of the product:
+
+| Built in stage 2 | Where |
+|---|---|
+| Relative-date rules with the working shown; home-language explanation with locked facts; phone upload | `noticelens/relative.py`, `noticelens/explain.py`, `server.py` |
+| Family profile, local database, inbox for photos and pasted messages | `familydesk/db.py`, `familydesk/intake.py`, `server.py` |
+| Paper type (AI checked by evidence), whose paper (rules), forms (fields, tick boxes, pre-fill), report cards, timed events, closures, correction letters | `familydesk/understand.py` |
+| One family plan: changed dates, duplicates, clashes with free alternatives, money due, suggested replies | `familydesk/week.py` |
+| Answers to the school: 7 reply types, tap-to-answer questions, templates, locked translation of the parent's note (numbers, safety words, weekdays), three checks, back-translation | `familydesk/replies.py` |
+| Five-page interface in 5 languages, read-aloud weekly summary, calendar export | `static/` |
+| The fictional Garcia family's week (11 photos + 1 message) with expected answers; evaluation | `demo/`, `eval/` |
