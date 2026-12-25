@@ -106,7 +106,7 @@ function flow(left) {
     <div class="oneplan"><div class="planhead">${t("flow_plan")}</div>
     ${empty ? `<div class="example">
         <div>⚠️ ${t("ti_permission")}: <s>${fmtDate("2026-12-01")}</s> → <b>${fmtDate("2026-12-02")}</b></div>
-        <div>⏰ ${t("ti_conference")}: ${t("clash_all")}</div><div>💵 <b>$20.50</b> ${t("tile_money")}</div><div class="small muted">${t("flow_example")}</div></div>`
+        <div>⏰ ${t("bs_conflicts", { n: 1 })}</div><div>💵 <b>$20.50</b> ${t("tile_money")}</div><div class="small muted">${t("flow_example")}</div></div>`
     : `<div class="tiles">${tiles.map(([k, n, l, to]) => `<button class="tile tile-${k} ${(+String(n).replace(/[$,]/g, "") || 0) ? "" : "zero"}" data-act="go" data-to="${to}"><b>${n}</b><span>${l}</span></button>`).join("")}</div>`}</div></div>`;
 }
 function viewWeek() {
@@ -118,7 +118,7 @@ function viewWeek() {
     ${empty ? `<div class="hero-actions"><button class="btn btn-primary" data-act="demo">${t("load_demo")}</button>
         <button class="btn btn-ghost" data-act="go" data-to="inbox">${t("add_first")}</button></div>
         ${BOOT ? `<div class="busy"><div class="spinner"></div><div id="bootmsg">${BOOT}</div></div>` : ""}<p class="muted">${t("empty_sub")}</p>`
-    : `<p class="muted">${briefSentence()} <button class="linkbtn" data-act="speak">🔊 ${t("read_aloud")}</button></p>`}
+    : `<p class="muted">${INFO.demo_day ? `<span class="chip">${t("demo_day", { d: fmtDate(S.today, { long: 1 }) })}</span> ` : ""}${briefSentence()} <button class="linkbtn" data-act="speak">🔊 ${t("read_aloud")}</button></p>`}
   </section>
   ${empty ? "" : `<section id="attention">${attention()}</section>${waitingCards()}<section><h3>${t("coming_up")}</h3>${agenda(14)}</section>`}`;
 }
@@ -134,7 +134,7 @@ function waitingCards() {
       <details class="small"><summary>${t("w_letter")}</summary><pre class="letter">${esc(letter.english)}</pre></details>
       <div class="row">${w.followup_ready ? `<button class="btn btn-small btn-primary" data-act="followup" data-reply="${w.reply_id}">${t("w_follow")}</button>` : ""}
       <button class="btn btn-small btn-ghost" data-act="answered" data-reply="${w.reply_id}">${t("w_answered")}</button></div></div>`;
-  }).join("")}</div>${INFO.demo_day ? `<div class="row"><button class="btn btn-small btn-ghost" data-act="later">⏩ ${t("demo_later")}</button> <span class="small muted">${t("demo_day", { d: fmtDate(S.today, { long: 1 }) })}</span></div>` : ""}</section>`;
+  }).join("")}</div>${INFO.demo_day ? `<div class="row">${S.options.some((o) => o.date && daysFrom(S.today, o.date) >= 3) ? `<button class="btn btn-small btn-ghost" data-act="later">⏩ ${t("demo_later")}</button>` : ""} <span class="small muted">${t("demo_day", { d: fmtDate(S.today, { long: 1 }) })}</span></div>` : ""}</section>`;
 }
 function briefSentence() {
   const b = S.brief, parts = [];
@@ -146,7 +146,7 @@ function briefSentence() {
   return parts.join(" · ");
 }
 function attention() {
-  const cards = [];
+  const cards = [], top = [];
   for (const c of S.changes) {
     const od = docById(c.old_doc), nd = docById(c.new_doc);
     cards.push(`<div class="att att-change"><div class="att-head">⚠️ ${t("date_changed")} ${childChip(c.child)}</div>
@@ -167,11 +167,15 @@ function attention() {
     const ev = itemById(c.event), ask = S.asks.find((x) => x.event === c.event);
     if (ask) askedHere.add(ask.event);
     const stuck = !c.free.length && !c.maybe.length;
-    cards.push(`<div class="att att-clash"><div class="att-head">⏰ ${t("time_clash")} · ${fmtDate(c.date, { long: 1 })}</div>
+    const opts = S.options.filter((o) => o.doc === c.doc);
+    const paper = (id, kid, title) => { const d = docById(id); return `<button class="ppr" data-act="opendoc" data-doc="${id}">${d.source === "photo" ? `<img data-paper="${id}" alt="">` : ""}<span>${childChip(kid)} <b>${esc(title)}</b></span></button>`; };
+    top.push(`<div class="att att-clash att-two"><div class="att-head">⏰ ${t("time_clash")} · ${fmtDate(c.date, { long: 1 })}</div>
+      <div class="two">${paper(c.doc, c.child, t("ti_conference"))}<span class="plus">+</span>${paper(ev.doc_id, ev.child, titleOf(ev) + " · " + fmtTime(ev.time))}
+      <div class="times">${opts.map((o) => `<div class="tm ${o.clash.length ? "tm-no" : o.maybe.length ? "tm-may" : "tm-ok"}"><b>${fmtTime(o.time)}</b><i>${o.clash.length ? "✗" : o.maybe.length ? "?" : "✓"}</i></div>`).join("")}</div></div>
       <div>${t("clash_text", { opt: esc(c.times.join(", ")), kid: childChip(c.child), ev: esc(titleOf(ev)), kid2: childChip(ev.child), time: fmtTime(ev.time) + (ev.busy_from !== ev.time ? ", " + t("arrive_by", { time: fmtTime(ev.busy_from) }) : "") })}</div>
-      ${stuck ? `<div><b>${t("clash_all")}</b></div>` : ""}
+      ${stuck ? `<div class="nofit">${t("clash_all")}</div>` : ""}
       ${c.maybe.length ? `<div>${t("clash_maybe", { opt: esc(c.maybe.map((x) => x.text).join(", ")) })}</div>` : ""}${ask ? askGroup(ask) : ""}
-      ${ask ? "" : `<div><button class="btn btn-small btn-primary" data-act="reply" data-kind="conference" data-doc="${c.doc}" data-pre="${stuck ? "none" : c.free[0].time}">${stuck ? t("ask_another") : t("choose_instead", { opt: esc(c.free[0].text) })}</button></div>`}</div>`);
+      ${ask ? "" : `<div><button class="btn btn-primary" data-act="reply" data-kind="conference" data-doc="${c.doc}" data-pre="${stuck ? "none" : c.free[0].time}">${stuck ? t("ask_another") : t("choose_instead", { opt: esc(c.free[0].text) })}</button></div>`}</div>`);
   }
   for (const k of S.asks.filter((x) => !askedHere.has(x.event))) {
     const ev = itemById(k.event);
@@ -194,7 +198,7 @@ function attention() {
     cards.push(`<div class="att att-bad"><div class="att-head">⌛ ${t("overdue")} ${childChip(i.child)}</div><div>${esc(titleOf(i))} · ${fmtDate(i.deadline)}</div>
       <button class="btn btn-small btn-primary" data-act="reply" data-kind="late" data-doc="${i.doc_id}">${t("write_late")}</button></div>`);
   }
-  return cards.length ? `<h3>${t("needs_attention")}</h3><div class="att-grid">${cards.join("")}</div>` : "";
+  return cards.length + top.length ? `<h3>${t("needs_attention")}</h3>${top.join("")}<div class="att-grid">${cards.join("")}</div>` : "";
 }
 function askGroup(k) {
   return k.children.map((n) => `<div class="ask"><b>${t("ask_group", { kid: esc(first(n)), group: esc(groupName(k.group)) })}</b>
@@ -238,7 +242,7 @@ function speak() {
 }
 async function explainPlan() {
   if (LANG === "en" || !S || !S.plan.length) return;
-  const src = [...S.plan.filter((i) => i.deadline || i.amount), ...S.events.filter((e) => e.kind === "event")];
+  const src = [...S.plan.filter((i) => i.deadline || i.amount), ...S.events.filter((e) => e.kind === "event" && e.time)];
   const items = src.map((i) => ({ task: i.task, sentence: i.sentence, deadline: i.deadline, amount: i.amount ? money(i.amount) : null, required: !!i.required }));
   const ids = src.map((i) => i.id);
   if (!items.length || !["es", "zh", "vi", "pt"].includes(LANG)) return;
@@ -253,7 +257,7 @@ function viewInbox() {
   const kids = S.family.children;
   return `
   <section class="capture">
-    <label class="drop" id="drop"><input id="file" type="file" accept="image/*" capture="environment" multiple hidden>
+    <label class="drop" id="drop"><input id="file" type="file" accept="image/*" multiple hidden>
       <span class="drop-icon">📷</span><span class="drop-main">${t("add_photo")}</span><span class="small muted">${t("add_photo_sub")}</span></label>
     <div class="paste"><textarea id="pastebox" placeholder="${t("paste_ph")}"></textarea>
       <div class="row"><select id="whofor"><option value="">${t("auto_child")}</option>${kids.map((c) => `<option>${esc(c.name)}</option>`).join("")}<option value="ALL">${t("all_children")}</option></select>
@@ -446,7 +450,7 @@ function question(q, pre) {
   const lab = `<div class="qlab">${t(q.label, { amount: money(q.amount) })}</div>`;
   const evName = (c) => esc(c.title_key ? t("ti_" + c.title_key) : c.title);
   if (q.type === "choice") return `<div class="q" data-q="${q.id}">${lab}<div class="opts">${q.options.map((o, k) => {
-    const on = pre ? o.value === pre : (o.recommended || (k === 0 && !q.options.some((x) => x.recommended) && !["pay", "help", "time"].includes(q.id)));
+    const on = pre ? o.value === pre : (o.recommended || (k === 0 && !q.options.some((x) => x.recommended) && !["pay", "help", "time"].includes(q.id) && !q.id.startsWith("choice")));
     const clash = [...(o.clash || []).map((c) => t("clashes_with", { ev: evName(c), kid: esc(first(c.child)), time: fmtTime(c.time) + (c.arrive ? ", " + t("arrive_by", { time: fmtTime(c.arrive) }) : "") })),
       ...(o.maybe || []).map((c) => t("maybe_clashes", { ev: evName(c), kid: esc(first(c.child)), time: fmtTime(c.arrive) }))].join(", ");
     return `<label class="opt ${clash ? "warn" : ""}"><input type="radio" name="${q.id}" value="${esc(o.value)}" ${on ? "checked" : ""}> ${esc(t("opt_" + o.value, {}, o.text))}${o.recommended ? ` <span class="chip okc">${t("recommended")}</span>` : ""}${clash ? `<div class="small">⚠️ ${clash}</div>` : ""}</label>`;
@@ -487,14 +491,15 @@ function showDraft(r) {
   if (!r.ok) { $("#draft").innerHTML = `<div class="alert bad">${t("err_" + (r.error || "unknown"))}<div class="small">${esc(r.detail || "")}</div></div>`; return; }
   const bad = r.checks.filter((c) => !c.ok);
   $("#draft").innerHTML = `
+    <div class="sbs letters"><div><h4>${t("english_for_school")}</h4><pre id="eng">${esc(r.english)}</pre></div>
+      <div><h4>${t("what_it_says", { lang: LANGNAME[S.family.language] })}</h4><pre lang="${S.family.language}">${esc(r.back)}</pre></div></div>
     <div class="checks">${r.checks.map(checkLine).join("")}</div><p class="small">${t("chk_meaning")}</p>
     ${bad.length ? `<div class="alert bad small">${t("check_failed")}</div>` : ""}
     ${r.guide ? `<h4>✍️ ${t("fill_guide")}</h4><table class="tbl">${r.guide.map((g) => `<tr><td>${esc(g.label)}</td><td><b>${g.value ? esc(g.value) : `<i>${g.source === "parent_signs" ? t("you_sign") : t("ask_you")}</i>`}</b></td></tr>`).join("")}</table>` : ""}
-    <div class="sbs letters"><div><h4>${t("english_for_school")}</h4><pre id="eng">${esc(r.english)}</pre></div>
-      <div><h4>${t("what_it_says", { lang: LANGNAME[S.family.language] })}</h4><pre lang="${S.family.language}">${esc(r.back)}</pre></div></div>
     <div class="row"><button class="btn btn-ghost" data-act="copy">📋 ${t("copy")}</button><button class="btn btn-ghost" data-act="print">🖨️ ${t("print")}</button>
       <button class="btn btn-primary" data-act="sent" data-reply="${r.id}">✓ ${t("mark_sent")}</button></div>`;
   bind($("#draft"));
+  $("#draft").scrollIntoView({ block: "start" });  // the finished letter, not the form above it
 }
 async function openFollowUp(replyId) {
   const w = S.waiting.find((x) => x.reply_id === replyId);
@@ -575,7 +580,7 @@ async function act(a, el) {
   if (a === "deldoc") { if (!confirm(t("confirm_remove"))) return; await api(`/api/doc/${d.doc}/delete`, {}); closeModal(); await load(); }
   if (a === "reply") openReply(d.kind, +d.doc, d.pre);
   if (a === "compose") compose(d.kind, +d.doc);
-  if (a === "copy") navigator.clipboard?.writeText($("#eng").textContent);
+  if (a === "copy") { await navigator.clipboard?.writeText($("#eng").textContent); el.textContent = "✓ " + t("copied"); }
   if (a === "print") { const w = window.open(""); w.document.write(`<pre style="font:16px/1.5 Georgia,serif;white-space:pre-wrap">${esc($("#eng").textContent)}</pre>`); w.print(); }
   if (a === "sent") { await api(`/api/reply/${d.reply}/state`, { state: "sent" }); closeModal(); await load(); }
   if (a === "ics") ics();

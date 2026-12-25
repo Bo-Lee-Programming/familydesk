@@ -113,122 +113,90 @@ def api(page, path, body=None):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     raw = OUT / "raw"
-    shutil.rmtree(raw, ignore_errors=True)
     with sync_playwright() as p:
         br = p.chromium.launch(headless=True)
+        # off camera: read the demo week with the local AI, so that the film can open on the problem
+        page = br.new_context(locale="en-US").new_page()
+        page.set_default_timeout(400000)
+        page.goto(URL + "?lang=en")
+        api(page, "/api/demo/empty", {})
+        page.goto(URL + "?lang=en")
+        page.click("[data-act=demo]")
+        page.wait_for_selector(".att-clash")
+        page.context.close()
+
         ctx = br.new_context(viewport={"width": 1280, "height": 800}, record_video_dir=str(raw),
                              record_video_size={"width": 1280, "height": 800}, locale="en-US")
         page = ctx.new_page()
-        page.goto(URL + "?lang=en")
-        api(page, "/api/demo/empty", {})
-        page.evaluate("() => { try { localStorage.setItem('fd_lang', 'en'); } catch (e) {} }")
-        page.goto(URL + "?lang=en")
         R = Rec(page)
-        R.card("<h1>FamilyDesk</h1><p>A school-paperwork office for families who don't read English well.</p>"
-               "<p>Runs on the family's own computer. Nothing is uploaded.</p><p style='font-size:17px;margin-top:30px'>"
-               "Demo with fictional papers · date fixed to Sunday, Nov 22, 2026 · captions, no voice</p>", 5)
-        R.cap("María reads Spanish. Her two children go to two different schools. This week: a pile of English papers.", 4.5)
+        page.goto(URL + "?lang=en")
+        page.wait_for_selector(".att-clash")
 
-        # 1. add the papers
-        R.click('nav button[data-page="inbox"]', 1)
-        R.cap("She photographs every paper (from her phone too) — here, 12 phone photos at once.", 1.5)
-        files = sorted((ROOT / "demo" / "photos").glob("*.jpg")) + [ROOT / "demo" / "docs" / "blurry.png"]
-        R.point("#drop")
-        R.wait_fast(lambda: (page.set_input_files("#file", [str(f) for f in files]),
-                             page.wait_for_selector("#busy", state="visible", timeout=10000),
-                             page.wait_for_selector("#busy", state="hidden", timeout=600000)), speed=6)
-        R.cap("A small AI model reads each one locally, decides what kind of paper it is — and whose.", 3)
-        R.cap("She also pastes a reminder from the school's app.", 0.5)
-        page.fill("#pastebox", (ROOT / "demo" / "docs" / "parentsquare_trip.txt").read_text(encoding="utf-8"))
-        time.sleep(0.8)
-        R.wait_fast(lambda: (R.click('[data-act="paste"]', 0.2), page.wait_for_selector("#busy", state="hidden", timeout=120000)))
-        R.scroll(420)
-        R.cap("Type and child for every paper: notice, form, bill, report card, bus, appointment — Daniel, Sofia, or all children.", 4)
-
-        # 2. switch to Spanish, the week
-        R.cap("Now in María's language.", 1)
-        R.point("#uilang")
-        page.select_option("#uilang", "es")
-        R.click('nav button[data-page="week"]', 0.5)
-        R.wait_fast(lambda: page.wait_for_function("() => Object.keys(XL).length > 5", timeout=180000), speed=4)
-        page.evaluate("window.scrollTo(0,0)")
-        R.cap("Her week: things to do, $20.50 to pay (plus $15 optional), one date changed, a time clash, replies to send.", 4.5)
-        R.scroll(380)
-        R.point(".att-change")
-        R.cap("A correction letter moved the permission-slip deadline: old and new sentences side by side. The calendar already uses Dec 2.", 5)
-        R.point(".att-clash")
-        R.cap("Sofia's conference is at the same time as Daniel's concert. One slot, 3:30, depends on something only she knows.", 3.5)
+        # 1. two papers, one question
+        page.evaluate("window.scrollTo(0, document.querySelector('.att-clash').offsetTop - 60)")
+        R.cap("Two papers from two schools. Sofia's teacher offers three times. Daniel has a concert the same afternoon.", 5)
         R.point(".ask")
-        R.cap("“Students in band must arrive by 3:30.” So FamilyDesk asks: is Daniel in the band?", 3.5)
-        R.click(".ask [data-yes='1']", 1.2)
-        R.point(".att-clash")
-        R.cap("He is — so none of the three times works. It says so, instead of picking a bad one.", 3.5)
-
-        # 3. ask the school for another time
-        R.click(".att-clash [data-pre=none]", 1.2)
-        R.cap("She asks for another time or a phone call, and for an interpreter — her right.", 2.5)
+        R.cap("One line decides everything: “Students in band must arrive by 3:30.” No paper says if Daniel is in the band. So FamilyDesk asks.", 5)
+        R.click(".ask [data-yes='1']", 1)
+        page.evaluate("window.scrollTo(0, document.querySelector('.att-clash').offsetTop - 60)")
+        R.cap("He is. Now none of the three times works, and FamilyDesk says so instead of booking a bad one.", 4)
+        R.click(".att-clash [data-pre=none]", 1)
+        R.cap("María reads Spanish. She taps what she wants: another time or a phone call, and an interpreter.", 2.5)
         R.wait_fast(lambda: (R.click('[data-act="compose"]', 0.2), page.wait_for_selector("#draft .checks", timeout=180000)))
-        R.point("#draft .letters")
-        R.cap("The English letter for the school — and what it says, in Spanish. Dates, times and names come from code, not the AI.", 5.5)
-        R.point("#draft .checks")
-        R.cap("Each date and time in the letter is compared with the school's paper. The checks cover facts — she checks the meaning.", 4)
+        R.cap("The English letter for the school, and what it says in Spanish. Names, dates and times come from code, not from the AI.", 5.5)
         R.click('[data-act="sent"]', 1)
         page.wait_for_selector("#waiting .att-wait")
         R.point("#waiting .att-wait")
-        R.cap("Sent is not finished. The request stays open until the school answers.", 3)
+        R.cap("Sent is not finished: the request stays open until the school answers.", 2.5)
         R.click('[data-act="later"]', 1)
         page.wait_for_selector('[data-act="followup"]')
-        R.point('[data-act="followup"]')
-        R.cap("Three school days later (demo clock moved forward): still no answer. FamilyDesk offers one polite reminder letter.", 4.5)
+        R.click('[data-act="followup"]', 0.5)
+        page.wait_for_selector("#eng")
+        R.cap("Three school days later (we moved the demo clock): no answer yet, so one polite reminder is ready.", 4)
+
+        # 2. where the plan comes from: reading, live
+        page.goto(URL + "?lang=en")
+        api(page, "/api/demo/empty", {})
+        page.goto(URL + "?lang=en")
+        R.click('nav button[data-page="inbox"]', 0.6)
+        files = sorted((ROOT / "demo" / "photos").glob("*.jpg")) + [ROOT / "demo" / "docs" / "blurry.png"]
+        trip = [f for f in files if f.name == "trip.jpg"]
+        R.cap("Where does the plan come from? From photos. This one is read live by a small AI on this laptop. No cut, no internet.", 1)
+        R.point("#drop")
+        add(page, trip)
+        R.cap("Which paper it is, and whose: Daniel's permission slip.", 2.5)
+        R.wait_fast(lambda: (R.cap("The other 11 photos, at once."), add(page, [f for f in files if f not in trip])), speed=10)
+        R.cap("One photo is too blurry. It is stopped before the AI sees it, and she is asked to take it again.", 1)
+        page.fill("#pastebox", (ROOT / "demo" / "docs" / "parentsquare_trip.txt").read_text(encoding="utf-8"))
+        R.wait_fast(lambda: (R.click('[data-act="paste"]', 0.2), page.wait_for_selector("#busy", state="hidden", timeout=120000)))
+
+        # 3. the week, in her language
+        page.select_option("#uilang", "es")
+        R.click('nav button[data-page="week"]', 0.5)
+        R.wait_fast(lambda: page.wait_for_function("() => Object.keys(XL).length > 5", timeout=180000), speed=8)
+        page.evaluate("window.scrollTo(0,0)")
+        R.cap("One plan for both children, in Spanish: what to do, $20.50 to pay, one changed date, one time clash.", 4.5)
+        R.point(".att-change")
+        R.cap("A correction letter moved a deadline. Old and new sentences side by side; the calendar uses the new date.", 4.5)
 
         # 4. the permission slip
-        st = api(page, "/api/state")
-        doc = {d["filename"]: d["id"] for d in st["docs"]}
-        R.click('nav button[data-page="inbox"]', 0.8)
-        R.click(f'.doc[data-doc="{doc["trip.jpg"]}"]', 1.2)
-        R.cap("The permission slip: each to-do is linked to its sentence. The blanks were found on the photo.", 3.5)
-        R.click('.dd [data-act="reply"][data-kind="form"]', 1.2)
-        R.cap("Family details fill the blanks — only the signature is left for her.", 3)
+        doc = {d["filename"]: d["id"] for d in api(page, "/api/state")["docs"]}
+        R.click('nav button[data-page="inbox"]', 0.6)
+        R.click(f'.doc[data-doc="{doc["trip.jpg"]}"]', 1)
+        R.cap("Every to-do is tied to its sentence on the paper. A to-do the paper does not say is dropped.", 3.5)
+        R.click('.dd [data-act="reply"][data-kind="form"]', 1)
+        R.cap("The form is filled from the family's details. Permission is hers alone: nothing is ticked in advance.", 2.5)
+        R.click("[data-q=choice0] input", 0.4)
         page.check('input[name="pay"][value="cash"]')
         R.point('textarea[name="note"]')
-        page.type('textarea[name="note"]', "Daniel es alérgico al maní. Por favor no le den nada con maní.", delay=28)
-        R.cap("Her note: Daniel is allergic to peanuts (“maní”).", 0.3)
+        page.type('textarea[name="note"]', "Daniel es alérgico al maní. Por favor no le den nada con maní.", delay=25)
         R.wait_fast(lambda: (R.click('[data-act="compose"]', 0.2), page.wait_for_selector("#draft .checks", timeout=180000)))
-        R.point("#draft .letters")
-        R.cap("In our tests the same AI on its own turned “maní” (peanuts) into “manioc”. FamilyDesk locks allergy words and weekdays: “peanuts”.", 6)
-        R.click('[data-act="close"]', 0.8)
+        R.cap("“Maní” means peanut. In our tests this AI on its own wrote “manioc”. FamilyDesk locks allergy words before the AI translates.", 6)
 
-        # 5. report card
-        R.click(f'.doc[data-doc="{doc["report.jpg"]}"]', 1.5)
-        R.point(".dd .tbl")
-        R.cap("The report card in plain Spanish: Reading is “almost at grade level” — the place to focus, with questions for the teacher.", 5)
-        R.click('[data-act="close"]', 0.6)
-
-        # 6. calendar
-        R.click('nav button[data-page="calendar"]', 1.5)
-        R.cap("One calendar for both children and both schools — closures, the bus time change, the concert — exported with reminders.", 5)
-
-        # 7. when things go wrong
-        R.click('nav button[data-page="inbox"]', 0.6)
-        page.fill("#pastebox", "Reminder: library books must be returned by Wednesday, November 18. Thank you!")
-        R.wait_fast(lambda: (R.click('[data-act="paste"]', 0.2), page.wait_for_selector("#busy", state="hidden", timeout=120000)))
-        R.click('nav button[data-page="week"]', 1)
-        R.point(".att-who")
-        R.cap("When something goes wrong it says so: a paper that names no child → “Whose paper is this?”", 3.5)
-        R.click('.att-who [data-act="setchild"]', 1.2)
-        R.point(".att-bad")
-        R.cap("A blurry photo is stopped before the AI runs. A missed deadline gets a short late note. Nothing earlier is lost.", 5)
-
-        # 8. end card
+        # 5. what we measured
         R.cap("", 0)
-        R.card("<h1>How we checked it</h1>"
-               "<p>The whole week from phone photos, 3 independent runs: <span class='b'>every check right in every run</span> "
-               "(paper type, child, letter dates, to-dos, changed date, duplicate, clash, money, forms, report card).</p>"
-               "<p>20 parent notes in 4 languages: allergy words and weekdays right <span class='b'>13 of 14</span> — "
-               "the same AI alone: 9 of 14.</p>"
-               "<p style='font-size:19px'>Limits: printed English papers · fictional test data · the parent's sentence can come out in clumsy English.</p>"
-               "<p style='font-size:19px'>Built from Nov 8: first the reading engine (NoticeLens), then, from Nov 21, FamilyDesk around it. Dated log in the repository.</p>", 9)
-        R.card("<h1>FamilyDesk</h1><p>The school office in your language, on your own computer.</p>", 3.5)
+        R.card(END, 10)
+        R.card("<h1>FamilyDesk</h1><p>Every school paper, one plan, in your language. On your own computer.</p>", 3)
         segs = R.fast
         vid = page.video.path()
         ctx.close()
@@ -239,6 +207,19 @@ def main():
     print("raw:", webm, "sped-up segments:", segs)
     if FFMPEG:
         assemble(webm, segs, OUT / "familydesk_demo.mp4")
+
+
+# only numbers that stand in eval/results/
+END = """<h1>What we measured</h1>
+<p>This fictional week, read live 3 times from phone photos: <span class='b'>@PHOTOS@</span>.</p>
+<p>20 parent notes in 4 languages. Allergy words and weekdays right: <span class='b'>13 of 14</span>. The same AI alone: 9 of 14.</p>
+<p style='font-size:19px'>Limits: printed English papers, our own test family, not yet tried with real families. The AI can miss a to-do.</p>"""
+
+
+def add(page, files):
+    page.set_input_files("#file", [str(f) for f in files])
+    page.wait_for_selector("#busy", state="visible", timeout=10000)
+    page.wait_for_selector("#busy", state="hidden", timeout=600000)
 
 
 def assemble(webm, segs, out):

@@ -42,7 +42,7 @@ def find_dates(text, today):
     pats = [
         (MON + r"\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", lambda m: (m.group(3), MONTHS[m.group(1)], m.group(2))),
         (r"\b(\d{1,2})\s+" + MON + r"(?:,?\s+(\d{4}))?", lambda m: (m.group(3), MONTHS[m.group(2)], m.group(1))),
-        (r"\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", lambda m: (m.group(3), m.group(1), m.group(2))),
+        (r"(?<![$.,\d])(?<!\$ )\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", lambda m: (m.group(3), m.group(1), m.group(2))),
         (r"\b(\d{4})-(\d{2})-(\d{2})\b", lambda m: (m.group(1), m.group(2), m.group(3))),
     ]
     taken = []
@@ -76,7 +76,8 @@ def money(s):
 
 
 def find_money(text):
-    return [(float(m.group(1)), m.start(), m.end()) for m in re.finditer(r"\$\s*(\d+(?:\.\d{1,2})?)", text or "")]
+    return [(float(m.group(1).replace(",", "")), m.start(), m.end())
+            for m in re.finditer(r"\$\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)", text or "")]
 
 
 def _norm_with_map(s):

@@ -75,6 +75,9 @@ def main():
         assert "do not work for our family" in page.inner_text("#eng")
         assert not page.locator(".chk.no").count(), page.inner_text(".checks")
         assert a.lang == "en" or page.get_attribute("#draft pre[lang]:not([lang=en])", "lang") == a.lang  # translated back for this reader
+        page.wait_for_timeout(400)
+        box = page.locator("#eng").bounding_box()
+        assert 0 <= box["y"] < page.viewport_size["height"] * 0.7, box  # the finished letter is on the screen, not below it
         step("5_letter")
         page.click("[data-act=sent]")
         page.wait_for_selector("#waiting .att-wait")
@@ -94,6 +97,8 @@ def main():
         page.click("nav button[data-page=replies]")
         page.click("[data-act=reply][data-kind=form]")
         page.wait_for_selector("[data-act=samplenote]")
+        assert not page.locator("[data-q=choice0] input:checked").count()  # consent is never pre-ticked
+        page.locator("[data-q=choice0] input").first.check()
         page.locator("[data-act=samplenote]").first.click()
         page.click("[data-act=compose]")
         page.wait_for_selector("#eng")

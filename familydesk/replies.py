@@ -7,8 +7,8 @@ How a reply is made:
   3. Only the parent's own free-text sentence is translated by the AI, with numbers locked as placeholders.
      Three checks: the numbers must match, a "no / not" in one language must have one in the other, and every safety
      word and weekday must be there. They compare facts. They cannot tell whether the sentence means the same.
-  4. The finished English letter is translated back into the parent's language (facts locked again) so the parent can
-     confirm it says what they meant before sending.
+  4. The parent reads the finished letter in their own language before sending. The fixed sentences were written ahead of
+     time in every language (phrases.py); the AI translates back only the parent's own sentence and suggested questions.
   5. The dates, times and amounts are read back out of the finished letter and looked up on the school's paper.
 """
 import re
@@ -17,6 +17,7 @@ from datetime import date
 from noticelens import explain
 from noticelens.pipeline import NotRecorded
 
+from . import phrases
 from . import understand as U
 
 NEG = {
@@ -208,6 +209,8 @@ def compose(kind, answers, doc, state, fam, generate, today):
         if answers.get("interpreter"):
             lines.append(f"I would like a {LANG_NAME[fam['language']]} interpreter at the conference, please.")
     elif kind == "form":
+        if any(f"choice{k}" not in answers for k in range(len((doc.get("extras") or {}).get("choices", [])))):
+            raise AnswerNeeded("choose_one")  # consent is never assumed: no answer is pre-ticked, and no letter goes out without one
         picks = [answers[k] for k in sorted(answers) if k.startswith("choice")]
         guide = [{"label": f["label"], "value": f.get("value"), "source": f.get("source")} for f in answers.get("fields", [])]
         guide += [{"label": "Tick", "value": p, "source": "parent_choice"} for p in picks]
@@ -239,11 +242,16 @@ def compose(kind, answers, doc, state, fam, generate, today):
     elif kind == "late":
         mine = [i for i in state["plan"] if i["doc_id"] == doc["id"]]
         item = next((i for i in mine if i.get("overdue")), mine[0] if mine else None)
-        lines.append(f"I am sorry that \"{item['task'] if item else 'the form'}\" for {child['name']} is late. "
+        what = LATE_NAME.get((item or {}).get("title")) or (U.clip(item["task"], 60).rstrip(".") if item else "the form")
+        lines.append(f"I am sorry that \"{what}\" for {child['name']} is late. "
                      f"I will bring it {'tomorrow' if answers.get('when') == 'tomorrow' else 'this week'}.")
     pickup = _minus(_doc_event(state, doc)["time"], 30) if kind == "early_pickup" else None
     return _finish_letter(lines, guide, answers, child, fam, generate, today,
                           source=doc["transcript"] or "", worked_out={"times": {pickup} if pickup else set()})
+
+
+LATE_NAME = {"permission": "the permission slip", "conference_time": "the conference form", "lunch": "the lunch payment",
+             "health_form": "the health form", "library": "the library book", "retake": "the picture form"}
 
 
 class AnswerNeeded(ValueError):
@@ -374,6 +382,10 @@ def back_translate(english, lang, generate, today):
             out_lines.append(line)
             continue
         masked, facts = explain.mask(line, today)
+        ready = phrases.translate(masked, lang)  # a fixed sentence: written ahead of time, no AI
+        if ready:
+            out_lines.append(explain.fill(ready, facts, lang))
+            continue
         masked, terms = lock_terms_en(masked, lang)
         facts.update(terms)
         try:

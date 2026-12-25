@@ -66,6 +66,7 @@ def main():
         go("replies")
         page.click("[data-act=reply][data-kind=form]")
         page.wait_for_selector("[data-act=samplenote], textarea[name=note]")
+        page.locator("[data-q=choice0] input").first.check()
         page.check("input[name=pay][value=cash]")
         page.fill("textarea[name=note]", "Daniel es alérgico al maní. Por favor no le den nada con maní.")
         write_letter()

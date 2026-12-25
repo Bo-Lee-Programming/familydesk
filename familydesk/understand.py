@@ -184,6 +184,9 @@ def arrival(transcript, event_start, day, event_time, today):
     return None
 
 
+DUE = re.compile(r"\b(by|due|return|before|deadline|no later|permission slips?)\b")
+
+
 def events(transcript, today, kind):
     """Dated sentences with a clock time (concert at 4:00 pm, visit at 2:30 pm, bus now 7:05 am) and closures."""
     out, seen = [], set()
@@ -199,7 +202,10 @@ def events(transcript, today, kind):
             out.append({"kind": "closure", "date": d.isoformat(), "time": None, "sentence": sent, "span": (sa, sb)})
             continue
         ts = times_in(sent)
-        if not ts:
+        if not ts:  # an all-day event: the day of the trip, not the day the slip is due
+            if d >= today and re.search(r"\btrip\b", low) and not DUE.search(low) and not CORRECTION.search(sent):
+                out.append({"kind": "event", "date": d.isoformat(), "time": None, "changed_from": None, "sentence": sent,
+                            "span": (sa, sb), "is_transport": False, "arrive": None})
             continue
         m = re.search(r"\bfrom\b.*?\bto\b", low)
         t = ts[-1][0] if (m and len(ts) >= 2) else ts[0][0]  # "moves from 7:20 am to 7:05 am" -> the new time
@@ -216,7 +222,7 @@ TITLES = [
     ("event", "bus", r"\b(bus|pick-?up)\b"), ("event", "concert", r"\bconcert\b"),
     ("event", "plan504", r"\b504\b|\biep\b"), ("event", "pta", r"\bpt[ao]\b"),
     ("event", "conference", r"\bconference"), ("event", "visit", r"\b(visit|appointment|check-?up|cleaning)\b"),
-    ("event", "meeting", r"\bmeeting\b"),
+    ("event", "meeting", r"\bmeeting\b"), ("event", "trip", r"\btrip\b"),
     ("todo", "permission", r"\bpermission\b"), ("todo", "interpreter", r"\binterpret"),
     ("todo", "reschedule", r"\breschedul|\bcancel\b"), ("todo", "health_form", r"\b(health|medical|immuniz\w*) (form|record)s?\b"),
     ("todo", "conference_time", r"\bconference|\bchoose one time\b"), ("todo", "lunch", r"\b(lunch|meal|cafeteria)\b|\baccount is not overdrawn\b"),

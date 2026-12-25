@@ -60,19 +60,28 @@ def part_a(runs, today, photos=False):
         from noticelens import pipeline
         c = db.connect()
         db.reset(c, fam)
-        t0 = time.time()
+        t0, outages = time.time(), 0
         files = sorted((ROOT / "demo" / "docs").iterdir())
         if photos:  # phone-style photos instead of clean scans; keep the blurry photo and the pasted message
             files = sorted((ROOT / "demo" / "photos").glob("*.jpg")) + [f for f in files if f.stem == "blurry" or f.suffix == ".txt"]
         for f in files:
             photo = f.suffix in (".png", ".jpg")
-            intake.ingest(c, fam, f.read_bytes() if photo else f.read_text(encoding="utf-8"), today,
-                          source="photo" if photo else "text", filename=f.name)
+            for attempt in range(6):
+                res = intake.ingest(c, fam, f.read_bytes() if photo else f.read_text(encoding="utf-8"), today,
+                                    source="photo" if photo else "text", filename=f.name)
+                if res.get("error") != "service_down":
+                    break
+                # Ollama did not answer (overloaded computer). The app keeps the paper and offers "Try again": do that, and count it.
+                outages += 1
+                c.execute("DELETE FROM docs WHERE id = ?", (res["doc_id"],))
+                print("AI did not answer, trying again:", f.name, flush=True)
+                time.sleep(20)
         secs = time.time() - t0
         st = week.build(c, today)
         docs = {Path(d["filename"]).stem: d for d in st["docs"]}
         r = {"run": run, "seconds": round(secs, 1), "checks": {}}
         chk = r["checks"]
+        chk["ai_outages"] = outages
         readable = {k: v for k, v in truth["docs"].items() if v["type"]}
         chk["type_right"] = [k for k, v in readable.items() if docs[k]["kind"] == v["type"] or
                              (v["type"] == "appointment" and docs[k]["kind"] in ("appointment", "notice"))]
@@ -282,6 +291,7 @@ def main():
             line("Newsletter: right child + PTA Dec 8 6:30 pm", lambda c: ("✓" if c["newsletter_child"] else "✗") + (" ✓" if c["newsletter_pta"] else " ✗"))
         line("Message naming no child → \"whose paper?\"", lambda c: "✓" if c["asks_whose_paper"] else "✗")
         line("Deadline already past → late note offered", lambda c: "✓" if c["late_note_offered"] else "✗")
+        line("Times the local AI did not answer and the paper was tried again", lambda c: str(c["ai_outages"]))
         line("Seconds for all 12 papers", lambda c: "")
         L[-1] = "| Seconds for all 12 papers | " + " | ".join(str(r["seconds"]) for r in A) + " |"
     if not B:

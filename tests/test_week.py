@@ -68,7 +68,7 @@ class Week(unittest.TestCase):
     def test_old_date_is_not_a_to_do(self):
         st = self.app.state()
         fix = doc(st, "trip_fix")["id"]
-        self.assertEqual({i["deadline"] for i in st["items"] if i["doc_id"] == fix}, {"2026-12-02"})
+        self.assertEqual({i["deadline"] for i in st["items"] if i["doc_id"] == fix and i["kind"] != "event"}, {"2026-12-02"})
         self.assertEqual(st["brief"]["money"], TRUTH["expected_week"]["money_due"])
 
     def test_interpreter_is_not_required(self):
@@ -82,6 +82,51 @@ class Week(unittest.TestCase):
             if i["task"].endswith("…") or words.startswith(i["task"]):
                 rest = words[len(i["task"].rstrip("…")):]
                 self.assertFalse(rest[:1].isalnum(), i["task"])
+
+    def test_consent_is_never_assumed(self):
+        self.assertEqual(self.draft("form", "trip", pay="cash")["error"], "choose_one")
+        yes, no = [o["value"] for o in self.questions("form", "trip")["choice0"]["options"]]
+        for lang, words in {"es": ("Doy permiso", "No doy permiso"), "zh": ("我允许", "我不允许"), "vi": ("Tôi cho phép", "Tôi không cho phép"),
+                            "pt": ("Dou permissão", "Não dou permissão")}.items():
+            fam = self.app.family()
+            fam["language"] = lang
+            post(self.app, "/api/family", fam)
+            for value, want in zip((yes, no), words):
+                r = self.draft("form", "trip", choice0=value, pay="cash")
+                self.assertTrue(r["all_ok"], r["checks"])
+                self.assertIn(want, r["back"])
+
+    def test_fixed_sentences_need_no_ai_in_any_language(self):
+        """Every suggested letter except the teacher questions (written by the AI) reads back in all four languages from phrases.py."""
+        self.band(True)
+        pipeline.RECORDED = {}  # any call to the AI would now fail
+        for lang in ("es", "zh", "vi", "pt"):
+            fam = self.app.family()
+            fam["language"] = lang
+            post(self.app, "/api/family", fam)
+            for time in ("none", "16:00"):
+                for s in self.app.state()["suggestions"]:
+                    if s["kind"] in ("question", "late"):
+                        continue
+                    r = post(self.app, "/api/reply/draft", {"kind": s["kind"], "doc": s["doc_id"], "answers": {
+                        "time": time, "pay": "cash", "interpreter": True, "choice0": "YES, my child may go on the trip."}})
+                    self.assertTrue(r["ok"] and r["all_ok"], (lang, s["kind"], r))
+                    self.assertNotIn("⚠", r["back"])
+                    self.assertNotIn("[[", r["back"])
+
+    def test_trip_day_is_on_the_calendar(self):
+        trip = [e for e in self.app.state()["events"] if e["title"] == "trip"]
+        self.assertEqual([e["deadline"] for e in trip], ["2026-12-04"])  # once, although two papers name it
+
+    def test_late_notes_are_only_for_required_unanswered_errands(self):
+        self.band(True)
+        r = self.draft("conference", "conf", time="none", instead="either")
+        post(self.app, f"/api/reply/{r['id']}/state", {"state": "sent"})
+        for _ in range(3):
+            post(self.app, "/api/demo/later", {"days": 3})
+            st = self.app.state()
+            self.assertTrue(all(i["required"] for i in st["plan"] if i["overdue"]))
+            self.assertNotIn(doc(st, "conf")["id"], [i["doc_id"] for i in st["plan"] if i["overdue"]])
 
     def test_waiting_and_the_follow_up(self):
         self.band(True)
@@ -134,7 +179,7 @@ class NotRecorded(unittest.TestCase):
     def test_unknown_sentence_is_left_out_and_said_so(self):
         app = fresh_app(load="docs")
         st = app.state()
-        r = post(app, "/api/reply/draft", {"kind": "form", "doc": doc(st, "trip")["id"], "answers": {"note": "Una frase que nadie grabó."}})
+        r = post(app, "/api/reply/draft", {"kind": "form", "doc": doc(st, "trip")["id"], "answers": {"choice0": "yes", "note": "Una frase que nadie grabó."}})
         left = [c for c in r["checks"] if c["name"] == "note_left_out"]
         self.assertEqual([(c["ok"], c["why"]) for c in left], [(False, "not_recorded")])
         self.assertNotIn("grabó", r["english"])

@@ -58,6 +58,8 @@ def build(c, today):
         if a.get("dup_of"):
             continue
         for b in live[i + 1:]:
+            if b["doc_id"] in a["sources"] or (a["amount"] and b["amount"] and a["amount"] != b["amount"]):
+                continue  # two lines of one paper, or two different amounts, are two errands
             if not b.get("dup_of") and same_child(a, b) and a["deadline"] == b["deadline"] and similar(a, b) >= 0.4:
                 b["dup_of"] = a["id"]
                 a["sources"].append(b["doc_id"])
@@ -66,11 +68,18 @@ def build(c, today):
 
     # 3) status against today
     t = today.isoformat()
-    for i in plan:
-        i["overdue"] = bool(i["deadline"] and i["deadline"] < t and i["state"] == "open")
+    answered = {r["doc_id"] for r in db.rows(c, "SELECT doc_id, state FROM replies") if r["state"] in ("sent", "answered")}
+    for i in plan:  # only a required errand nobody has answered can be late: an optional science fair is not
+        i["overdue"] = bool(i["deadline"] and i["deadline"] < t and i["state"] == "open" and i["required"]
+                            and not answered & set(i["sources"]))
 
     # 4) events and clashes (a conference time the parent can pick vs another child's concert)
     evs = [i for i in items if i["kind"] in ("event", "closure")]
+    all_day = {}
+    for e in evs:  # the same trip day on two papers is one day on the calendar
+        if e["kind"] == "event" and not e["time"]:
+            all_day.setdefault((e["child"], e["deadline"], e["title"]), e["id"])
+    evs = [e for e in evs if e["kind"] != "event" or e["time"] or e["id"] in all_day.values()]
     timed = [e for e in evs if e["time"]]
     asks = []  # "Is Daniel in the band?" - only the parent knows whether an early arrival time applies
     for e in timed:
