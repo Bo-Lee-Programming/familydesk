@@ -39,7 +39,7 @@ function docTitle(d) {
   if (!d) return "";
   if (d.error) return unreadTitle(d);
   const first = (d.transcript || "").split("\n")[0].replace(/\s*\|.*/, "");
-  return first.slice(0, 60) || d.filename;
+  return (first.length > 60 ? first.slice(0, 60).replace(/[\s,]+\S*$/, "") + "…" : first) || d.filename;
 }
 const KIND_ICON = { notice: "📄", form: "✍️", bill: "💵", report_card: "📊", transport: "🚌", appointment: "🩺" };
 const LABEL_CLS = { checked: "st-checked", corrected: "st-corrected", computed: "st-computed", needs_review: "st-review" };

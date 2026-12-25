@@ -1,19 +1,20 @@
-"""Record the demo video of the real app by script (Playwright + Edge), no voice: on-screen captions,
+"""Record the demo video of the real app by script (Playwright + headless Chromium), no voice: on-screen captions,
 a visible cursor, and waiting time sped up (and labelled "sped up").
 
-    python -I tools/record_demo.py          (server must be running: start_this_pc.bat, port 8770, --today 2026-11-22)
+    python -I tools/record_demo.py [output folder]      (server must be running: start_this_pc.bat, port 8770, --today 2026-11-22)
     -> docs/video/familydesk_demo.mp4  (+ raw .webm and segments.json)
 """
 import json
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs" / "video"
+OUT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "docs" / "video"
 URL = "http://127.0.0.1:8770/"
 FFMPEG = None
 _LOCAL = Path.home() / "AppData/Roaming/Python/Python313/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe"
@@ -114,7 +115,7 @@ def main():
     raw = OUT / "raw"
     shutil.rmtree(raw, ignore_errors=True)
     with sync_playwright() as p:
-        br = p.chromium.launch(channel="msedge", headless=True)
+        br = p.chromium.launch(headless=True)
         ctx = br.new_context(viewport={"width": 1280, "height": 800}, record_video_dir=str(raw),
                              record_video_size={"width": 1280, "height": 800}, locale="en-US")
         page = ctx.new_page()
@@ -130,7 +131,7 @@ def main():
 
         # 1. add the papers
         R.click('nav button[data-page="inbox"]', 1)
-        R.cap("She photographs every paper (from her phone too) — here, 11 phone photos at once.", 1.5)
+        R.cap("She photographs every paper (from her phone too) — here, 12 phone photos at once.", 1.5)
         files = sorted((ROOT / "demo" / "photos").glob("*.jpg")) + [ROOT / "demo" / "docs" / "blurry.png"]
         R.point("#drop")
         R.wait_fast(lambda: (page.set_input_files("#file", [str(f) for f in files]),
@@ -149,26 +150,36 @@ def main():
         R.point("#uilang")
         page.select_option("#uilang", "es")
         R.click('nav button[data-page="week"]', 0.5)
-        R.wait_fast(lambda: page.wait_for_function("() => document.querySelectorAll('.xl').length > 3", timeout=180000), speed=4)
+        R.wait_fast(lambda: page.wait_for_function("() => Object.keys(XL).length > 5", timeout=180000), speed=4)
         page.evaluate("window.scrollTo(0,0)")
         R.cap("Her week: things to do, $20.50 to pay (plus $15 optional), one date changed, a time clash, replies to send.", 4.5)
         R.scroll(380)
         R.point(".att-change")
         R.cap("A correction letter moved the permission-slip deadline: old and new sentences side by side. The calendar already uses Dec 2.", 5)
         R.point(".att-clash")
-        R.cap("Sofia's conference slots at 4:00 and 4:30 clash with Daniel's concert. FamilyDesk suggests 3:30.", 3.5)
+        R.cap("Sofia's conference is at the same time as Daniel's concert. One slot, 3:30, depends on something only she knows.", 3.5)
+        R.point(".ask")
+        R.cap("“Students in band must arrive by 3:30.” So FamilyDesk asks: is Daniel in the band?", 3.5)
+        R.click(".ask [data-yes='1']", 1.2)
+        R.point(".att-clash")
+        R.cap("He is — so none of the three times works. It says so, instead of picking a bad one.", 3.5)
 
-        # 3. book the conference
-        R.click('.att-clash [data-act="reply"]', 1.2)
-        R.cap("She keeps 3:30, asks for an interpreter (her right), and adds a sentence in Spanish.", 1)
-        R.point('textarea[name="note"]')
-        page.type('textarea[name="note"]', "Mi hijo Daniel tiene concierto a las 4, por eso no puedo más tarde.", delay=28)
+        # 3. ask the school for another time
+        R.click(".att-clash [data-pre=none]", 1.2)
+        R.cap("She asks for another time or a phone call, and for an interpreter — her right.", 2.5)
         R.wait_fast(lambda: (R.click('[data-act="compose"]', 0.2), page.wait_for_selector("#draft .checks", timeout=180000)))
         R.point("#draft .letters")
         R.cap("The English letter for the school — and what it says, in Spanish. Dates, times and names come from code, not the AI.", 5.5)
         R.point("#draft .checks")
-        R.cap("Every check is shown: numbers kept, “no” kept, safety words locked, translated back for her to read.", 3.5)
+        R.cap("Each date and time in the letter is compared with the school's paper. The checks cover facts — she checks the meaning.", 4)
         R.click('[data-act="sent"]', 1)
+        page.wait_for_selector("#waiting .att-wait")
+        R.point("#waiting .att-wait")
+        R.cap("Sent is not finished. The request stays open until the school answers.", 3)
+        R.click('[data-act="later"]', 1)
+        page.wait_for_selector('[data-act="followup"]')
+        R.point('[data-act="followup"]')
+        R.cap("Three school days later (demo clock moved forward): still no answer. FamilyDesk offers one polite reminder letter.", 4.5)
 
         # 4. the permission slip
         st = api(page, "/api/state")
@@ -212,11 +223,11 @@ def main():
         R.cap("", 0)
         R.card("<h1>How we checked it</h1>"
                "<p>The whole week from phone photos, 3 independent runs: <span class='b'>every check right in every run</span> "
-               "(paper type, child, to-dos, changed date, duplicate, clash, money, forms, report card).</p>"
-               "<p>20 parent notes in 4 languages: allergy words and weekdays right <span class='b'>13 of 14</span> — "
-               "the same AI alone: 8 of 14.</p>"
+               "(paper type, child, letter dates, to-dos, changed date, duplicate, clash, money, forms, report card).</p>"
+               "<p>20 parent notes in 4 languages: allergy words and weekdays right <span class='b'>@TERMS@ of 14</span> — "
+               "the same AI alone: @PLAIN@ of 14.</p>"
                "<p style='font-size:19px'>Limits: printed English papers · fictional test data · the parent's sentence can come out in clumsy English.</p>"
-               "<p style='font-size:19px'>Built Nov 21–28 on NoticeLens, our earlier single-paper reader (disclosed).</p>", 9)
+               "<p style='font-size:19px'>Built from Nov 8: first the reading engine (NoticeLens), then, from Nov 21, FamilyDesk around it. Dated log in the repository.</p>", 9)
         R.card("<h1>FamilyDesk</h1><p>The school office in your language, on your own computer.</p>", 3.5)
         segs = R.fast
         vid = page.video.path()
