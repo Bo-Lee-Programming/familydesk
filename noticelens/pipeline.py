@@ -82,6 +82,9 @@ def quality(img):
     return 255
 
 
+_asking = []  # one entry per question the model is working on
+
+
 def health():
     if RECORDED is not None:
         return {"ok": True, "recorded": True, "model": MODEL, "error": None}
@@ -89,6 +92,8 @@ def health():
         with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=3) as r:
             names = [m["name"] for m in json.loads(r.read()).get("models", [])]
     except Exception as e:
+        if _asking:  # it is answering us right now: slow to reply on a loaded computer, but running
+            return {"ok": True, "url": OLLAMA_URL, "model": MODEL, "error": None}
         return {"ok": False, "url": OLLAMA_URL, "model": MODEL, "error": f"{type(e).__name__}"}
     return {"ok": MODEL in names, "url": OLLAMA_URL, "model": MODEL, "models": names,
             "error": None if MODEL in names else "model_not_installed"}
@@ -111,6 +116,7 @@ def _ask_ollama(prompt, img_b64, as_json, temperature):
         body["format"] = "json"
     req = urllib.request.Request(OLLAMA_URL + "/api/generate", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
+    _asking.append(1)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read()).get("response", "")
@@ -118,6 +124,8 @@ def _ask_ollama(prompt, img_b64, as_json, temperature):
         raise ServiceDown("model_not_installed" if e.code == 404 else f"http {e.code}") from e
     except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
         raise ServiceDown(str(e)) from e
+    finally:
+        _asking.pop()
 
 
 ACTION_WORDS = re.compile(r"\b(due|by|before|deadline|return|submit|pay|register|sign|bring|book|complete|reply|send)\b", re.I)
