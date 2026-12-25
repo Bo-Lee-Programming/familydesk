@@ -30,4 +30,5 @@ Model `qwen3-vl:2b-instruct-q4_K_M` (local, Ollama), demo today = 2026-11-22.
 | Form fields found (5) | ✓ | ✓ | ✓ |
 | Message naming no child → "whose paper?" | ✓ | ✓ | ✓ |
 | Deadline already past → late note offered | ✓ | ✓ | ✓ |
-| Seconds for all 12 papers | 88.6 | 175.7 | 212.3 |
+| Times the local AI did not answer and the paper was tried again | 0 | 0 | 0 |
+| Seconds for all 12 papers | 55.9 | 49.6 | 49.3 |

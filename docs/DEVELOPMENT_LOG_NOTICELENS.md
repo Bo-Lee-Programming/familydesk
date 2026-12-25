@@ -1,7 +1,9 @@
 # Development log: AI-assisted development and how it was checked
 
+The single-notice test set and its evaluation script belong to the earlier NoticeLens stage and are not included in this repository.
+
 NoticeLens was written with the help of an AI coding assistant (Claude Code). Every contribution below was checked
-against a known result before it was kept. This log covers the rubric's A4 item; the AI inside the finished product is
+against a known result before it was kept. The AI inside the finished product is
 described in the README.
 
 | Date (PST) | AI contribution | How it was checked | What the check found | Decision |
@@ -16,5 +18,3 @@ described in the README.
 | Nov 21 | Mobile layout | Screenshot at phone width | Headless browser screenshot looked cut off; checked at a real 375 px viewport: no element wider than the screen | Kept; the first screenshot was a tool artifact |
 | Nov 21 | Error message when Ollama replies "model not found" | Triggered it (the model had been removed from the PC) | It was reported as "local AI not running", which sends the user the wrong way | Added a separate "model isn't installed — run `ollama pull …`" message |
 | Nov 21 | First full end-to-end evaluation | Read every record behind a surprising number | (1) Two photos hit the 600 s timeout while another program held the GPU — not real misses; (2) on a dental reminder and an election letter the model said "not a notice" and the app believed it, showing an error instead of the letter; (3) 12 Vietnamese translations were wrongly judged "not translated" because the check only counted plain a–z words, so loanwords like "online" dominated | (1) Timeout cut to 180 s and those photos re-run; (2) "not a notice" is now believed only when the text contains no dates; (3) check now counts all words including accented ones. Evaluation re-run; first-run numbers kept in `eval/results/run1_20261121/` |
-
-Reviewer sign-off (team member): ______________________ (fill in after reading this log and re-running `python -I eval/eval_app.py`)

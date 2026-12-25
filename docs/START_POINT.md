@@ -1,6 +1,7 @@
 # How FamilyDesk was built (dated)
 
-All work below was done after 2026-11-07, inside the SLAY HACKS 2026 development period.
+All work below was done after 2026-11-07, inside the SLAY HACKS 2026 development period. The code was first put in this
+git repository on Dec 24, so the commits start there.
 
 ## Stage 1 (Nov 8 – Nov 13): NoticeLens
 
@@ -23,7 +24,7 @@ Everything else, which is most of the product:
 | Five-page interface in 5 languages, read-aloud weekly summary, calendar export | `static/` |
 | The fictional Garcia family's week (12 images + 1 message) with expected answers; evaluation | `demo/`, `eval/` |
 
-## Stage 3 (Dec 24)
+## Stage 3 (Dec 24 – 25)
 
 Corrections found in review (letter dates, arrival times, a wrong answer key, a check that could not fail), the no-install
 browser demo, the pile-to-plan first screen, and "Waiting on the school". Details in `DEVELOPMENT_LOG.md`.

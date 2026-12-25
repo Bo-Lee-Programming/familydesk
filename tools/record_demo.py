@@ -1,7 +1,7 @@
 """Record the demo video of the real app by script (Playwright + headless Chromium), no voice: on-screen captions,
 a visible cursor, and waiting time sped up (and labelled "sped up").
 
-    python -I tools/record_demo.py [output folder]      (server must be running: start_this_pc.bat, port 8770, --today 2026-11-22)
+    python -I tools/record_demo.py [output folder]      (first, in another window: python server.py --today 2026-11-22)
     -> docs/video/familydesk_demo.mp4  (+ raw .webm and segments.json)
 """
 import json
@@ -17,12 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "docs" / "video"
 URL = "http://127.0.0.1:8770/"
 FFMPEG = None
-_LOCAL = Path.home() / "AppData/Roaming/Python/Python313/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe"
 try:
     import imageio_ffmpeg
     FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 except Exception:
-    FFMPEG = str(_LOCAL) if _LOCAL.exists() else shutil.which("ffmpeg")
+    FFMPEG = shutil.which("ffmpeg")
 
 OVERLAY = r"""
 (() => {
@@ -136,7 +135,7 @@ def main():
         page.evaluate("window.scrollTo(0, document.querySelector('.att-clash').offsetTop - 60)")
         R.cap("Two papers from two schools. Sofia's teacher offers three times. Daniel has a concert the same afternoon.", 5)
         R.point(".ask")
-        R.cap("One line decides everything: “Students in band must arrive by 3:30.” No paper says if Daniel is in the band. So FamilyDesk asks.", 5)
+        R.cap("One line decides everything: “Students in band must arrive by 3:30 pm.” No paper says if Daniel is in the band. So FamilyDesk asks.", 5)
         R.click(".ask [data-yes='1']", 1)
         page.evaluate("window.scrollTo(0, document.querySelector('.att-clash').offsetTop - 60)")
         R.cap("He is. Now none of the three times works, and FamilyDesk says so instead of booking a bad one.", 4)
@@ -147,7 +146,7 @@ def main():
         R.click('[data-act="sent"]', 1)
         page.wait_for_selector("#waiting .att-wait")
         R.point("#waiting .att-wait")
-        R.cap("Sent is not finished: the request stays open until the school answers.", 2.5)
+        R.cap("Sent is not finished: the request stays open until she marks it answered.", 2.5)
         R.click('[data-act="later"]', 1)
         page.wait_for_selector('[data-act="followup"]')
         R.click('[data-act="followup"]', 0.5)
@@ -161,7 +160,7 @@ def main():
         R.click('nav button[data-page="inbox"]', 0.6)
         files = sorted((ROOT / "demo" / "photos").glob("*.jpg")) + [ROOT / "demo" / "docs" / "blurry.png"]
         trip = [f for f in files if f.name == "trip.jpg"]
-        R.cap("Where does the plan come from? From photos. This one is read live by a small AI on this laptop. No cut, no internet.", 1)
+        R.cap("Where does the plan come from? From photos. This one is read live by a small AI on this laptop. No cut, and no internet needed.", 1)
         R.point("#drop")
         add(page, trip)
         R.cap("Which paper it is, and whose: Daniel's permission slip.", 2.5)
@@ -183,7 +182,7 @@ def main():
         doc = {d["filename"]: d["id"] for d in api(page, "/api/state")["docs"]}
         R.click('nav button[data-page="inbox"]', 0.6)
         R.click(f'.doc[data-doc="{doc["trip.jpg"]}"]', 1)
-        R.cap("Every to-do is tied to its sentence on the paper. A to-do the paper does not say is dropped.", 3.5)
+        R.cap("Every to-do is tied to its sentence. A to-do without a matching sentence is dropped.", 3.5)
         R.click('.dd [data-act="reply"][data-kind="form"]', 1)
         R.cap("The form is filled from the family's details. Permission is hers alone: nothing is ticked in advance.", 2.5)
         R.click("[data-q=choice0] input", 0.4)
@@ -211,7 +210,7 @@ def main():
 
 # only numbers that stand in eval/results/
 END = """<h1>What we measured</h1>
-<p>This fictional week, read live 3 times from phone photos: <span class='b'>@PHOTOS@</span>.</p>
+<p>This fictional week, read 3 times from phone-style photos: <span class='b'>all 25 checks right, all 3 times</span>.</p>
 <p>20 parent notes in 4 languages. Allergy words and weekdays right: <span class='b'>13 of 14</span>. The same AI alone: 9 of 14.</p>
 <p style='font-size:19px'>Limits: printed English papers, our own test family, not yet tried with real families. The AI can miss a to-do.</p>"""
 

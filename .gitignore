@@ -1,5 +1,4 @@
 data/
-tools/.edge-profile/
 __pycache__/
 *.pyc
 eval/results/**/*.json
