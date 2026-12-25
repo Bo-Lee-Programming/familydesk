@@ -1,7 +1,7 @@
 """Rule-based arithmetic for relative deadlines.
 
 Small vision models get "within 10 days of the date of this letter" wrong almost every time
-(pre-event test: 0 of 3 models right). These rules find the anchor date written elsewhere in the
+(our Nov 9 comparison: 0 of 3 models right). These rules find the anchor date written elsewhere in the
 notice (the letter date, the appointment date, the date mentioned just before) and do the
 arithmetic in code. Every result carries a plain-English explanation and the anchor's position,
 so the user can see exactly how the date was worked out.
@@ -28,22 +28,45 @@ def _fmt(d):
     return f"{d:%b} {d.day}"
 
 
+DATE_LABEL = re.compile(r"(?:^|[\s|,;(])(?P<before>[A-Za-z]+\s+)?(?:date|dated|posted|issued|sent)(?:\s+of\s+(?:this|the)\s+(?:letter|notice))?\s*(?:on\s*)?[:\-]?\s*$", re.I)
+OWN_DATE = {"statement", "letter", "notice", "issue", "report", "today's", "todays"}  # "Statement date:" yes, "trip date" no
+LEAD_IN = re.compile(r"\b(on|by|at|is|are|until|through|from|starting|of|to|for|before|after|and|due|new|week)\s*$", re.I)
+WEEKDAY_END = re.compile(r"\b(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s*$", re.I)
+
+
 def letter_date(transcript, today):
-    """The date the notice was written: a dated header line, else the first date in the first 4 lines."""
-    lines = transcript.splitlines()
-    pos = 0
-    first = None
-    for i, line in enumerate(lines):
-        ds = find_dates(line, today)
-        if ds:
-            d, s, e = ds[0]
-            span = (pos + s, pos + e)
-            if re.search(r"\b(date|dated|posted|issued)\b", line, re.I) and not re.search(r"\bdue\b", line, re.I):
-                return d, span
-            if first is None and i < 4:
-                first = (d, span)
+    """The date the notice was written, or (None, None) when the paper does not say.
+
+    Only two things count: a labelled date ("Date: November 16, 2026", "Statement date: ...") or a header line near the
+    top that is a date and nothing else, or a title followed by a full date. A date inside a sentence ("the trip date
+    (December 4)", "Winter Concert: Tuesday, December 1 at 4:00 pm", "Week of November 30") is an event or a deadline,
+    never the letter date. Nor is a date after today: a letter in your hand was not written tomorrow."""
+    pos, header, n = 0, None, 0
+    for line in transcript.splitlines():
+        n += bool(line.strip())
+        for d, s, e in find_dates(line, today):
+            if d > today:
+                continue
+            span, before, after = (pos + s, pos + e), line[:s], line[e:].strip()
+            head = WEEKDAY_END.sub("", before)
+            m = DATE_LABEL.search(head)
+            if m:
+                word = (m.group("before") or "").strip().lower()
+                labelled = re.search(r"[:\-]\s*$", head) or word in OWN_DATE or not word
+                if labelled and not re.search(r"\b(due|trip|event|start|end|concert|meeting|birth|test|return|visit|appointment|exam|game)\b",
+                                              word):
+                    return d, span
+            if header or n > 4:
+                continue
+            full_year = bool(re.search(r"\d{4}\s*$", line[s:e]))
+            if not after.strip(" |.,-") and (
+                    not head.strip()                                                       # the line is the date
+                    or full_year and re.search(r"[-|\u2013\u2014\u2022\u00b7,]\s*$", head)     # "School name - Nov 20, 2026"
+                    or full_year and not LEAD_IN.search(head) and head == before
+                    and not re.search(r"[.!?:]", head)):                                   # "School name November 19, 2026"
+                header = (d, span)
         pos += len(line) + 1
-    return first if first else (None, None)
+    return header if header else (None, None)
 
 
 def appointment_date(transcript, today):
@@ -82,7 +105,7 @@ def relative_deadline(sentence, transcript, sentence_start, today):
             d, unit = _add_business_days(ld, n), f"{n} business days"
         else:
             d, unit = ld + timedelta(days=n), f"{n} days"
-        return {"deadline": d, "how": f"{unit} after the letter date ({_fmt(ld)})", "anchor_span": lspan}
+        return {"deadline": d, "how": f"{unit} after the letter date ({_fmt(ld)})", "anchor_span": lspan, "anchor_date": ld.isoformat()}
 
     m = re.search(r"\b(" + "|".join(ORD) + r") " + WD + r" (?:after|following) " + LETTER, s)
     if m and ld:
@@ -92,7 +115,7 @@ def relative_deadline(sentence, transcript, sentence_start, today):
             d += timedelta(days=1)
             seen += d.weekday() == wd
         return {"deadline": d, "how": f"the {m.group(1)} {m.group(2).title()} after the letter date ({_fmt(ld)})",
-                "anchor_span": lspan}
+                "anchor_span": lspan, "anchor_date": ld.isoformat()}
 
     m = re.search(r"\b(\d{1,3}) hours? (?:before|prior to) (?:your|the) (appointment|visit)", s)
     if m:
@@ -100,18 +123,18 @@ def relative_deadline(sentence, transcript, sentence_start, today):
         if ad:
             days = -(-int(m.group(1)) // 24)
             return {"deadline": ad - timedelta(days=days),
-                    "how": f"{m.group(1)} hours before the {m.group(2)} on {_fmt(ad)}", "anchor_span": aspan}
+                    "how": f"{m.group(1)} hours before the {m.group(2)} on {_fmt(ad)}", "anchor_span": aspan, "anchor_date": ad.isoformat()}
 
     m = re.search(r"\b(?:at|to|for|on|before) (?:the |your )?(visit|appointment|check-?in)\b", s)
     if m:
         ad, aspan = appointment_date(transcript, today)
         if ad:
-            return {"deadline": ad, "how": f"the {m.group(1).lower()} day ({_fmt(ad)})", "anchor_span": aspan}
+            return {"deadline": ad, "how": f"the {m.group(1).lower()} day ({_fmt(ad)})", "anchor_span": aspan, "anchor_date": ad.isoformat()}
 
     if re.search(r"\b(on|by) (that|the same) day\b", s):
         pd, pspan = previous_date(transcript, sentence_start, today, skip=lspan)
         if pd:
-            return {"deadline": pd, "how": f"\"that day\" refers to {_fmt(pd)}, mentioned just before", "anchor_span": pspan}
+            return {"deadline": pd, "how": f"\"that day\" refers to {_fmt(pd)}, mentioned just before", "anchor_span": pspan, "anchor_date": pd.isoformat()}
 
     m = re.search(r"\b(?:before|by|until) " + WD + r"(?: (morning|noon|afternoon|evening|night))?\b", s)
     if m and ld:
@@ -120,5 +143,5 @@ def relative_deadline(sentence, transcript, sentence_start, today):
         while d.weekday() != wd:
             d += timedelta(days=1)
         return {"deadline": d, "how": f"the first {m.group(1).title()} after the notice date ({_fmt(ld)})",
-                "anchor_span": lspan}
+                "anchor_span": lspan, "anchor_date": ld.isoformat()}
     return None

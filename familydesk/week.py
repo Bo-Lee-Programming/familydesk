@@ -30,6 +30,7 @@ def build(c, today):
     for it in items:
         it["doc_date"] = docs[it["doc_id"]]["letter_date"] or ""
         it["sources"] = [it["doc_id"]]
+        it["title"] = U.title_key(it["kind"], it["task"], it["sentence"])
     todos = [i for i in items if i["kind"] in ("todo", "payment") and i["state"] != "dismissed"]
 
     # 1) changed dates: a newer paper that says "correction / moved / new deadline" about the same thing
@@ -45,7 +46,7 @@ def build(c, today):
                 old["superseded_by"] = new["id"]
                 new["amount"] = new["amount"] or old["amount"]
                 if (new.get("data") or {}).get("from_rule") == "correction":
-                    new["task"] = old["task"]  # same errand, new date
+                    new["task"], new["title"] = old["task"], old["title"]  # same errand, new date
                 changes.append({"old": old["id"], "new": new["id"], "child": new["child"], "task": old["task"],
                                 "old_date": old["deadline"], "new_date": new["deadline"],
                                 "old_sentence": old["sentence"], "new_sentence": new["sentence"],
@@ -71,6 +72,19 @@ def build(c, today):
     # 4) events and clashes (a conference time the parent can pick vs another child's concert)
     evs = [i for i in items if i["kind"] in ("event", "closure")]
     timed = [e for e in evs if e["time"]]
+    asks = []  # "Is Daniel in the band?" - only the parent knows whether an early arrival time applies
+    for e in timed:
+        arr = (e.get("data") or {}).get("arrive")
+        e["busy_from"], e["maybe_from"] = e["time"], None
+        if not arr:
+            continue
+        answer, unanswered = _in_group(fam, e["child"], arr["group"])
+        if answer is None:
+            e["maybe_from"] = arr["time"]
+            asks.append({"event": e["id"], "doc_id": e["doc_id"], "group": arr["group"], "children": unanswered,
+                         "arrive": arr["time"], "sentence": arr["sentence"]})
+        elif answer:
+            e["busy_from"] = arr["time"]
     options = []
     for d in docs.values():
         ex = d.get("extras") or {}
@@ -80,16 +94,15 @@ def build(c, today):
                 day = _option_date(d, group[0]["span"][0], today)
                 for g, t_ in tms:
                     options.append({"doc": d["id"], "child": d["child"], "date": day, "time": t_[0][0], "text": g["text"]})
-    conflicts = []
     for o in options:
-        o["clash"] = [e["id"] for e in timed if e["deadline"] == o["date"] and _overlap(o["time"], 30, e["time"], 60)]
-        if o["clash"]:
-            conflicts.append({"option": o, "with": o["clash"]})
-    for a_i, a in enumerate(timed):
-        for b in timed[a_i + 1:]:
-            if a["deadline"] == b["deadline"] and a["child"] != b["child"] and _overlap(a["time"], 60, b["time"], 60):
-                conflicts.append({"events": [a["id"], b["id"]]})
+        same_day = [e for e in timed if e["deadline"] == o["date"] and e["doc_id"] != o["doc"]]
+        o["clash"] = [e["id"] for e in same_day if _clash(o["time"], 30, e, e["busy_from"])]
+        o["maybe"] = [e["id"] for e in same_day if e["maybe_from"] and e["id"] not in o["clash"]
+                      and _clash(o["time"], 30, e, e["maybe_from"])]
     closures = {e["deadline"] for e in evs if e["kind"] == "closure"}
+    replies = db.rows(c, "SELECT * FROM replies ORDER BY id DESC")
+    sent_keys = {(r["kind"], r["doc_id"]) for r in replies if r["state"] in ("sent", "answered")}
+    clashes = _clash_cards(options, timed, sent_keys)
 
     # 5) the week ahead
     end = (today + timedelta(days=14)).isoformat()  # "coming up": the next two weeks
@@ -101,19 +114,18 @@ def build(c, today):
 
     # 6) replies the family probably needs to send
     suggestions = suggest(fam, docs, plan, evs, options, today)
-    replies = db.rows(c, "SELECT * FROM replies ORDER BY id DESC")
-    sent_keys = {(r["kind"], r["doc_id"]) for r in replies if r["state"] == "sent"}
     for s in suggestions:
         s["done"] = (s["kind"], s["doc_id"]) in sent_keys
 
     return {
         "today": t, "family": fam, "docs": list(docs.values()), "items": items, "plan": plan, "events": evs,
-        "options": options, "changes": changes, "conflicts": conflicts, "closures": sorted(closures),
+        "options": options, "changes": changes, "clashes": clashes, "asks": asks, "closures": sorted(closures),
+        "waiting": waiting(replies, closures, today),
         "replies": replies, "suggestions": suggestions,
         "brief": {"todo": len(week_todos), "money": round(sum(i["amount"] for i in money), 2),
                   "money_items": [i["id"] for i in money],
-                  "money_optional": round(sum(i["amount"] for i in money_opt), 2), "changes": len(changes), "conflicts": len(conflicts),
-                  "replies": sum(1 for s in suggestions if not s["done"]),
+                  "money_optional": round(sum(i["amount"] for i in money_opt), 2), "changes": len(changes), "conflicts": len(clashes),
+                  "replies": sum(1 for s in suggestions if not s["done"]), "waiting": len(waiting(replies, closures, today)),
                   "overdue": sum(1 for i in plan if i["overdue"]),
                   "needs_child": [d["id"] for d in docs.values() if not d["error"] and not d["child"]],
                   "unread": [d["id"] for d in docs.values() if d["error"]]},
@@ -137,9 +149,76 @@ def _mins(hhmm):
     return h * 60 + m
 
 
-def _overlap(t1, d1, t2, d2):
-    a, b = _mins(t1), _mins(t2)
-    return a < b + d2 and b < a + d1
+EVENT_MINS = 60  # papers rarely say when an event ends
+FOLLOW_UP_AFTER = 3  # school days without an answer
+
+
+def _clash(option_time, option_mins, event, busy_from):
+    """An option clashes when it overlaps [arrival or start, start + EVENT_MINS)."""
+    a = _mins(option_time)
+    return a < _mins(event["time"]) + EVENT_MINS and _mins(busy_from) < a + option_mins
+
+
+def _in_group(fam, child, group):
+    """Does the early arrival apply? (True / False / None = ask the parent, [children to ask about])."""
+    if group is None:
+        return True, []
+    kids = [k for k in fam["children"] if child in (k["name"], "ALL")]
+    answers = {k["name"]: (k.get("activities") or {}).get(group) for k in kids}
+    if any(answers.values()):
+        return True, []
+    unanswered = [n for n, v in answers.items() if v is None]
+    return (None if unanswered else False), unanswered
+
+
+def _clash_cards(options, timed, sent_keys):
+    """One entry per card on the page, so the number on the home page is the number of cards."""
+    cards = {}
+    for o in options:
+        for e in o["clash"]:
+            k = (o["doc"], e)
+            cards.setdefault(k, {"type": "options", "doc": o["doc"], "child": o["child"], "date": o["date"], "event": e, "times": []})
+            cards[k]["times"].append(o["text"])
+    out = []
+    for (doc, e), card in cards.items():
+        if ("conference", doc) in sent_keys:
+            continue  # the parent has written to the school about it
+        mine = [o for o in options if o["doc"] == doc]
+        card["free"] = [{"time": o["time"], "text": o["text"]} for o in mine if not o["clash"] and not o["maybe"]]
+        card["maybe"] = [{"time": o["time"], "text": o["text"]} for o in mine if not o["clash"] and o["maybe"]]
+        out.append(card)
+    for i, a in enumerate(timed):
+        for b in timed[i + 1:]:
+            if a["deadline"] == b["deadline"] and a["child"] != b["child"] and a["doc_id"] != b["doc_id"] \
+                    and _mins(a["busy_from"]) < _mins(b["time"]) + EVENT_MINS and _mins(b["busy_from"]) < _mins(a["time"]) + EVENT_MINS:
+                out.append({"type": "events", "date": a["deadline"], "events": [a["id"], b["id"]]})
+    return out
+
+
+def asks_something(kind, answers):
+    """Does this letter need an answer from the school? A pickup note does not; a request does."""
+    return kind in ("conference", "interpreter", "fee_help", "question") or (kind == "form" and (answers or {}).get("pay") == "need_help")
+
+
+def waiting(replies, closures, today):
+    """Every sent request the school has not answered yet, how long it has waited, and its one follow-up letter."""
+    out, seen = [], set()
+    for r in replies:  # newest first: writing again replaces the older request
+        k = (r["kind"], r["doc_id"])
+        if r["kind"] == "followup" or r["state"] not in ("sent", "answered") or not r["sent_on"] or k in seen:
+            continue
+        seen.add(k)
+        if r["state"] == "answered" or not asks_something(r["kind"], r["answers"]):
+            continue
+        sent = date.fromisoformat(r["sent_on"])
+        days = [sent + timedelta(days=n + 1) for n in range(max(0, (today - sent).days))]
+        school = [d for d in days if d.weekday() < 5 and d.isoformat() not in closures]
+        fu = next((f for f in replies if f["followup_of"] == r["id"] and f["state"] == "sent"), None)
+        out.append({"reply_id": r["id"], "kind": r["kind"], "doc_id": r["doc_id"], "child": r["child"], "sent_on": r["sent_on"],
+                    "days": len(days), "school_days": len(school), "none_fit": (r["answers"] or {}).get("time") == "none",
+                    "followup_sent_on": fu["sent_on"] if fu else None,
+                    "followup_ready": not fu and len(school) >= FOLLOW_UP_AFTER})
+    return sorted(out, key=lambda w: w["sent_on"])
 
 
 def suggest(fam, docs, plan, evs, options, today):

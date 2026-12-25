@@ -1,4 +1,4 @@
-"""Local SQLite storage. Everything stays in family/data/ on this computer."""
+"""Local SQLite storage. Everything stays in data/ on this computer."""
 import json
 import sqlite3
 from pathlib import Path
@@ -29,6 +29,10 @@ def connect():
     cols = {r[1] for r in c.execute("PRAGMA table_info(docs)")}
     if "hash" not in cols:  # added later: detect the same photo added twice
         c.execute("ALTER TABLE docs ADD COLUMN hash TEXT")
+    cols = {r[1] for r in c.execute("PRAGMA table_info(replies)")}
+    for col, typ in (("sent_on", "TEXT"), ("followup_of", "INTEGER")):  # added later: waiting on the school
+        if col not in cols:
+            c.execute(f"ALTER TABLE replies ADD COLUMN {col} {typ}")
     return c
 
 

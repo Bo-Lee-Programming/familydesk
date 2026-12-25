@@ -3,6 +3,7 @@
   "docs": {
     "trip": {
       "type": "form",
+      "letter_date": "2026-11-16",
       "child": "Daniel Garcia",
       "items": [
         {
@@ -26,6 +27,7 @@
     },
     "trip_fix": {
       "type": "notice",
+      "letter_date": "2026-11-19",
       "child": "Daniel Garcia",
       "items": [
         {
@@ -40,6 +42,7 @@
     },
     "lunch": {
       "type": "bill",
+      "letter_date": "2026-11-18",
       "child": "Sofia Garcia",
       "items": [
         {
@@ -55,6 +58,7 @@
     },
     "conf": {
       "type": "form",
+      "letter_date": "2026-11-17",
       "child": "Sofia Garcia",
       "items": [
         {
@@ -76,6 +80,7 @@
     },
     "bus": {
       "type": "transport",
+      "letter_date": "2026-11-20",
       "child": "Daniel Garcia",
       "items": [],
       "events": [
@@ -87,6 +92,7 @@
     },
     "report": {
       "type": "report_card",
+      "letter_date": "2026-11-13",
       "child": "Sofia Garcia",
       "items": [],
       "subjects": {
@@ -98,17 +104,21 @@
     },
     "concert": {
       "type": "notice",
+      "letter_date": "2026-11-18",
       "child": "Daniel Garcia",
       "items": [],
       "events": [
         {
           "date": "2026-12-01",
-          "time": "16:00"
+          "time": "16:00",
+          "arrive": "15:30",
+          "group": "band"
         }
       ]
     },
     "clinic": {
       "type": "appointment",
+      "letter_date": "2026-11-15",
       "child": "Sofia Garcia",
       "items": [
         {
@@ -129,13 +139,15 @@
     },
     "iep": {
       "type": "notice",
+      "letter_date": "2026-11-19",
       "child": "Daniel Garcia",
       "items": [
         {
           "deadline": "2026-11-30",
           "kw": [
             "interpreter"
-          ]
+          ],
+          "required": false
         }
       ],
       "events": [
@@ -147,6 +159,7 @@
     },
     "closed": {
       "type": "notice",
+      "letter_date": "2026-11-12",
       "child": "ALL",
       "items": []
     },
@@ -163,9 +176,22 @@
     }
   },
   "expected_week": {
-    "conflict": [
-      "conf 16:00",
-      "concert 16:00"
+    "ask": [
+      "Daniel Garcia",
+      "band"
+    ],
+    "clash_before_answer": [
+      "16:00",
+      "16:30"
+    ],
+    "clash_if_in_band": [
+      "15:30",
+      "16:00",
+      "16:30"
+    ],
+    "clash_if_not_in_band": [
+      "16:00",
+      "16:30"
     ],
     "money_due": 20.5,
     "changes": 1

@@ -74,6 +74,8 @@ def assign_child(transcript, family):
         who = "ALL"
     elif top[1] >= 3 and top[1] == second:
         who = "ALL"
+    elif top[1] >= 1 and second == 0:
+        who = top[0]  # weaker evidence ("Dear Grade 7 Families"), but it fits only one child in this family
     else:
         who = None  # ask the parent
     return who, {"scores": scores, "district": district}
@@ -130,13 +132,65 @@ def times_in(text):
     return [(_hhmm(m), m.start(), m.end()) for m in TIME.finditer(text or "")]
 
 
+def clip(s, n):
+    """Shorten at a word boundary and show that something was cut."""
+    s = " ".join((s or "").split())
+    return s if len(s) <= n else s[:n - 1].rsplit(" ", 1)[0].rstrip(" ,.;:-\u2014") + "\u2026"
+
+
+def sentences(text):
+    """(start, end, sentence) for every sentence, joining lines that were wrapped mid-sentence."""
+    out, i = [], 0
+    for m in re.finditer(r"[.!?](?=\s|$)|\n(?=[A-Z\u25a1\u2610])|\Z", text):
+        s = " ".join(text[i:m.end()].split())
+        if s:
+            out.append((i, m.end(), s))
+        i = m.end()
+    return out
+
+
+ARRIVE = re.compile(r"\b(arrive|be (?:there|here|ready|in place|seated)|report|check[- ]?in|line up)\b", re.I)
+EARLY = re.compile(r"\b(\d{1,2})\s*minutes?\s*(?:early|earlier|before)\b", re.I)
+GROUP = re.compile(r"\b(?:students?|children|kids|players|members|those)\s+(?:who\s+are\s+)?(?:in|on)\s+(?:the\s+)?(?P<a>[a-z][a-z ]{2,24}?)"
+                   r"\s+(?:must|should|need|are|please|will|arrive)\b"
+                   r"|\b(?P<b>band|choir|chorus|orchestra|drama club|drama|dance team|team|cast|robotics|chess club)\s+"
+                   r"(?:students?|members?|players?|performers?)\b", re.I)
+
+
+def arrival(transcript, event_start, day, event_time, today):
+    """The time to be there, when the paper gives one apart from the start: "Winter Concert: December 1 at 4:00 pm.
+    Students in band must arrive by 3:30 pm." -> 15:30, only for the group "band". Looks at the event's own sentence and
+    the two after it. group is None when everyone must come early."""
+    near = [x for x in sentences(transcript) if x[1] > event_start][:3]
+    for sa, sb, sent in near:
+        if any(d != day for d, _, _ in find_dates(sent, today)):
+            break
+        m = ARRIVE.search(sent)
+        if not m:
+            continue
+        early, ts = EARLY.search(sent, m.start()), times_in(sent[m.end():])
+        if ts:
+            t = ts[0][0]
+        elif early:
+            h, mi = map(int, event_time.split(":"))
+            t = f"{(h * 60 + mi - int(early.group(1))) // 60:02d}:{(h * 60 + mi - int(early.group(1))) % 60:02d}"
+        else:
+            continue
+        if not t < event_time:
+            continue
+        g = GROUP.search(sent)
+        return {"time": t, "group": (g.group("a") or g.group("b")).lower().strip() if g else None,
+                "sentence": sent, "span": (sa, sb)}
+    return None
+
+
 def events(transcript, today, kind):
     """Dated sentences with a clock time (concert at 4:00 pm, visit at 2:30 pm, bus now 7:05 am) and closures."""
     out, seen = [], set()
-    ld, _ = letter_date(transcript, today)
+    _, ld_span = letter_date(transcript, today)
     for d, a, b in find_dates(transcript, today):
         sa, sb = full_sentence(transcript, a, b)
-        if (sa, sb, d) in seen or d == ld:
+        if (sa, sb, d) in seen or (a, b) == ld_span:
             continue
         seen.add((sa, sb, d))
         sent = " ".join(transcript[sa:sb].split())
@@ -151,8 +205,31 @@ def events(transcript, today, kind):
         t = ts[-1][0] if (m and len(ts) >= 2) else ts[0][0]  # "moves from 7:20 am to 7:05 am" -> the new time
         changed_from = ts[0][0] if (m and len(ts) >= 2) else None
         out.append({"kind": "event", "date": d.isoformat(), "time": t, "changed_from": changed_from,
-                    "sentence": sent, "span": (sa, sb), "is_transport": kind == "transport"})
+                    "sentence": sent, "span": (sa, sb), "is_transport": kind == "transport",
+                    "arrive": None if changed_from else arrival(transcript, sa, d, t, today)})
     return out
+
+
+# Short titles written by hand in every interface language (static/i18n.js, keys "ti_..."), chosen by rules from the
+# paper's own sentence. The full sentence always stays next to them. First match wins.
+TITLES = [
+    ("event", "bus", r"\b(bus|pick-?up)\b"), ("event", "concert", r"\bconcert\b"),
+    ("event", "plan504", r"\b504\b|\biep\b"), ("event", "pta", r"\bpt[ao]\b"),
+    ("event", "conference", r"\bconference"), ("event", "visit", r"\b(visit|appointment|check-?up|cleaning)\b"),
+    ("event", "meeting", r"\bmeeting\b"),
+    ("todo", "permission", r"\bpermission\b"), ("todo", "interpreter", r"\binterpret"),
+    ("todo", "reschedule", r"\breschedul|\bcancel\b"), ("todo", "health_form", r"\b(health|medical|immuniz\w*) (form|record)s?\b"),
+    ("todo", "conference_time", r"\bconference|\bchoose one time\b"), ("todo", "lunch", r"\b(lunch|meal|cafeteria)\b|\baccount is not overdrawn\b"),
+    ("todo", "retake", r"\bretake\b"), ("todo", "science", r"\bscience fair\b"), ("todo", "library", r"\blibrary book"),
+    ("todo", "lost", r"\blost and found\b|\bmissing jacket"),
+    ("todo", "plan504", r"\b504\b|\biep\b"), ("todo", "pta", r"\bpt[ao]\b"),
+]
+
+
+def title_key(kind, task, sentence):
+    group = "event" if kind == "event" else "todo" if kind in ("todo", "payment") else None
+    text = f"{task} {sentence}".lower()
+    return next((k for g, k, pat in TITLES if g == group and re.search(pat, text)), None)
 
 
 FIELD = re.compile(r"^\s*(?P<label>[A-Za-z][^:_\n\d|]{1,45}?)\s*:[ \t]*(?:_{3,})?[ \t]*$", re.M)

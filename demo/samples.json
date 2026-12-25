@@ -1,0 +1,12 @@
+{
+  "messages": [
+    "ParentSquare - Riverside Middle School - Nov 20, 2026\nReminder for Grade 7 families: field trip permission slips and the $12 fee are due Wednesday, December 2. The trip is Friday, December 4. Thank you!",
+    "Reminder: library books must be returned by Wednesday, November 18. Thank you!"
+  ],
+  "notes": {
+    "es": ["Daniel es alérgico al maní. Por favor no le den nada con maní.", "Mi hija tiene asma y usa un inhalador.", "No puedo ir el martes. ¿Podemos hablar el jueves a las 4?"],
+    "pt": ["Daniel é alérgico a amendoim. Não deem nada com amendoim.", "Não posso ir na quinta-feira."],
+    "vi": ["Con tôi bị dị ứng đậu phộng. Đừng cho cháu ăn gì có đậu phộng.", "Tôi không thể đến họp vào thứ Ba."],
+    "zh": ["丹尼尔对花生过敏，请不要给他吃任何含花生的东西。", "我女儿有哮喘，需要用吸入器。"]
+  }
+}

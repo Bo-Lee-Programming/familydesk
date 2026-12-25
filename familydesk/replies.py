@@ -5,15 +5,17 @@ How a reply is made:
   2. The English letter is assembled from templates. Every key fact (yes/no, child, date, time, amount) is filled in by
      code from the parent's taps and the family profile; the AI never writes those.
   3. Only the parent's own free-text sentence is translated by the AI, with numbers locked as placeholders.
-     Two checks: the numbers must match, and a "no / not" in one language must have one in the other.
+     Three checks: the numbers must match, a "no / not" in one language must have one in the other, and every safety
+     word and weekday must be there. They compare facts. They cannot tell whether the sentence means the same.
   4. The finished English letter is translated back into the parent's language (facts locked again) so the parent can
      confirm it says what they meant before sending.
+  5. The dates, times and amounts are read back out of the finished letter and looked up on the school's paper.
 """
 import re
 from datetime import date
 
 from noticelens import explain
-from noticelens.verify import money
+from noticelens.pipeline import NotRecorded
 
 from . import understand as U
 
@@ -109,11 +111,16 @@ def questions(kind, doc, state, fam):
     qs = []
     if kind == "conference":
         opts = [o for o in state["options"] if o["doc"] == doc["id"]]
-        free = [o for o in opts if not o["clash"]]
+        free = [o for o in opts if not o["clash"] and not o["maybe"]]
+        none_fit = bool(opts) and all(o["clash"] for o in opts)
         qs.append({"id": "time", "type": "choice", "label": "q_pick_time",
                    "options": [{"value": o["time"], "text": o["text"], "date": o["date"],
-                                "clash": [_clash_name(state, e) for e in o["clash"]],
-                                "recommended": bool(free) and o is free[0]} for o in opts]})
+                                "clash": [_clash_name(state, e, "busy_from") for e in o["clash"]],
+                                "maybe": [_clash_name(state, e, "maybe_from") for e in o["maybe"]],
+                                "recommended": bool(free) and o is free[0]} for o in opts]
+                   + [{"value": "none", "text": "None of these times", "clash": [], "maybe": [], "recommended": none_fit}]})
+        qs.append({"id": "instead", "type": "choice", "label": "q_instead", "only_if": ["time", "none"],
+                   "options": [{"value": v, "text": v} for v in ("either", "another_time", "phone_call")]})
         qs.append({"id": "interpreter", "type": "yesno", "label": "q_need_interpreter",
                    "default": fam["language"] != "en"})
     if kind == "form":
@@ -150,9 +157,10 @@ def questions(kind, doc, state, fam):
     return qs
 
 
-def _clash_name(state, item_id):
+def _clash_name(state, item_id, busy):
     e = next(i for i in state["items"] if i["id"] == item_id)
-    return {"child": e["child"], "title": e["task"], "time": e["time"]}
+    return {"child": e["child"], "title": e["task"], "title_key": e.get("title"), "time": e["time"],
+            "arrive": e[busy] if e[busy] != e["time"] else None}
 
 
 def _doc_amount(state, doc):
@@ -173,18 +181,30 @@ def _minus(hhmm, mins):
     return f"{t // 60:02d}:{t % 60:02d}"
 
 
-def compose(kind, answers, doc, state, fam, generate):
+def compose(kind, answers, doc, state, fam, generate, today):
     child = child_of(fam, doc["child"]) or {"name": doc["child"], "grade": "", "teacher": "", "school": ""}
     first = child["name"].split()[0]
     teacher = child.get("teacher") or "Teacher"
     lines, guide = [f"Dear {teacher},", ""], None
     if kind == "conference":
-        opt = answers.get("time")
-        o = next((o for o in state["options"] if o["doc"] == doc["id"] and o["time"] == opt), None)
-        if not o:
-            raise ValueError("pick a time")
-        lines.append(f"I would like the parent-teacher conference for {child['name']} (Grade {child['grade']}) "
-                     f"on {_d(o['date'])} at {_t(o['time'])}.")
+        opts = [o for o in state["options"] if o["doc"] == doc["id"]]
+        o = next((o for o in opts if o["time"] == answers.get("time")), None)
+        if answers.get("time") == "none" and opts:
+            times = [_t(x["time"]) for x in opts]
+            day = f" on {_d(opts[0]['date'])}" if opts[0]["date"] else ""
+            lines.append(f"The conference times offered for {child['name']} (Grade {child['grade']}){day} do not work for our family: "
+                         f"{times[0] if len(times) == 1 else ', '.join(times[:-1]) + ' and ' + times[-1]}.")
+            others = {i["child"] for x in opts for i in state["items"] if i["id"] in x["clash"]}
+            if all(x["clash"] for x in opts) and doc["child"] not in others:
+                lines.append("My other child has a school event at that time.")
+            lines.append({"another_time": "Could you please offer us another time?",
+                          "phone_call": "Could we please have the conference by phone?"}.get(
+                              answers.get("instead"), "Could you please offer us another time, or a phone call?"))
+        elif o:
+            lines.append(f"I would like the parent-teacher conference for {child['name']} (Grade {child['grade']}) "
+                         f"on {_d(o['date'])} at {_t(o['time'])}.")
+        else:
+            raise AnswerNeeded("pick_time")
         if answers.get("interpreter"):
             lines.append(f"I would like a {LANG_NAME[fam['language']]} interpreter at the conference, please.")
     elif kind == "form":
@@ -217,9 +237,43 @@ def compose(kind, answers, doc, state, fam, generate):
         for q in answers.get("ask", []):
             lines.append(f"- {q}")
     elif kind == "late":
-        item = next((i for i in state["plan"] if i["doc_id"] == doc["id"]), None)
+        mine = [i for i in state["plan"] if i["doc_id"] == doc["id"]]
+        item = next((i for i in mine if i.get("overdue")), mine[0] if mine else None)
         lines.append(f"I am sorry that \"{item['task'] if item else 'the form'}\" for {child['name']} is late. "
                      f"I will bring it {'tomorrow' if answers.get('when') == 'tomorrow' else 'this week'}.")
+    pickup = _minus(_doc_event(state, doc)["time"], 30) if kind == "early_pickup" else None
+    return _finish_letter(lines, guide, answers, child, fam, generate, today,
+                          source=doc["transcript"] or "", worked_out={"times": {pickup} if pickup else set()})
+
+
+class AnswerNeeded(ValueError):
+    """The parent has not tapped something the letter cannot do without."""
+
+
+def follow_up(first, doc, state, fam, generate, today):
+    """One polite reminder for a request the school has not answered. Every word is a template; no AI writes any of it."""
+    child = child_of(fam, doc["child"]) or {"name": doc["child"], "grade": "", "teacher": ""}
+    a, name = first["answers"] or {}, child["name"]
+    opts = [o for o in state["options"] if o["doc"] == doc["id"]]
+    ev = _doc_event(state, doc)
+    asked = {"conference": f"to ask for another conference time for {name}" if a.get("time") == "none"
+             else f"to ask for a conference time for {name}",
+             "interpreter": f"to ask for a {a.get('language') or LANG_NAME[fam['language']]} interpreter for {name}'s meeting",
+             "fee_help": f"to ask about help with costs for {name}", "form": f"to ask about help with costs for {name}",
+             "question": f"with questions about {name}'s report"}[first["kind"]]
+    lines = [f"Dear {child.get('teacher') or 'Teacher'},", "", f"I wrote to you on {_d(first['sent_on'])} {asked}.",
+             "I have not received an answer yet."]
+    if first["kind"] == "conference" and opts and opts[0]["date"]:
+        lines.append(f"The conferences are on {_d(opts[0]['date'])}.")
+    elif first["kind"] == "interpreter" and ev:
+        lines.append(f"The meeting is on {_d(ev['deadline'])} at {_t(ev['time'])}.")
+    lines.append("Could you please answer this week?")
+    return _finish_letter(lines, None, {}, child, fam, generate, today, source=doc["transcript"] or "",
+                          worked_out={"dates": {first["sent_on"]}})
+
+
+def _finish_letter(lines, guide, answers, child, fam, generate, today, source, worked_out):
+    facts = facts_on_paper(lines[1:], source, today, **worked_out)  # before the parent's own sentence is added
     note_check = None
     if (answers.get("note") or "").strip():
         en, note_check = translate_note(answers["note"].strip(), fam["language"], generate)
@@ -227,13 +281,38 @@ def compose(kind, answers, doc, state, fam, generate):
             lines.append(en)
     lines += ["", "Thank you,", f"{fam['parent']}, parent of {child['name']}", fam.get("phone", "")]
     english = "\n".join(lines).strip()
-    back, back_ok = back_translate(english, fam["language"], generate)
-    checks = [{"name": "facts_from_code", "ok": True}]
+    back, back_ok, back_why = back_translate(english, fam["language"], generate, today)
+    checks = [facts] if facts else []
     if note_check:
         checks += note_check
-    checks.append({"name": "back_translation", "ok": back_ok})
+    checks.append({"name": "back_translation", "ok": back_ok, "note": True, "why": back_why})  # shown as a note: it is for reading, not a test
     return {"english": english, "back": back, "checks": checks, "guide": guide,
             "ok": all(c["ok"] for c in checks)}
+
+
+def facts_on_paper(lines, source, today, dates=(), times=()):
+    """Read the dates, times and amounts back out of the finished letter and look each one up on the school's paper.
+    `dates` / `times` are the few FamilyDesk worked out itself (the day the first letter was sent, 30 minutes before a visit).
+    Also: a weekday written next to a date must be that date's weekday. None when the letter states no such fact."""
+    text = "\n".join(lines)
+    paper = ({d.isoformat() for d, _, _ in U.find_dates(source, today)} | {t for t, _, _ in U.times_in(source)}
+             | {v for v, _, _ in U.find_money(source)})
+    ours = set(dates) | set(times)
+    seen, worked_out, wrong = [], [], []
+
+    def put(fact, shown, ok=True):
+        (seen if ok and fact in paper else worked_out if ok and fact in ours else wrong).append(shown)
+    for d, s, e in U.find_dates(text, today):
+        wd = re.search(r"([A-Z][a-z]+day),\s*$", text[:s])
+        put(d.isoformat(), f"{d:%B} {d.day}", not wd or wd.group(1) == f"{d:%A}")
+    for t, s, e in U.times_in(text):
+        put(t, text[s:e])
+    for v, s, e in U.find_money(text):
+        put(v, text[s:e])
+    if not seen and not wrong:
+        return None
+    once = lambda x: list(dict.fromkeys(x))  # noqa: E731
+    return {"name": "facts_on_paper", "ok": not wrong, "facts": once(wrong or seen), "worked_out": once(worked_out)}
 
 
 def negation(text, lang):
@@ -256,7 +335,7 @@ def translate_note(text, lang, generate):
     """Parent's own sentence -> English, numbers locked, then two checks."""
     if lang == "en":
         return text, [{"name": "note_numbers", "ok": True}, {"name": "note_negation", "ok": True}]
-    masked, facts = explain.mask(text, date.today())
+    masked, facts = explain.mask(text, None)
     masked, terms = lock_terms(masked, lang)
     facts.update(terms)
     prompt = (f"Translate this message from a parent, written in {LANG_NAME[lang]}, into polite, simple English. "
@@ -264,16 +343,18 @@ def translate_note(text, lang, generate):
               f"{LANG_NAME[lang]}: {masked}\nEnglish:")
     en = None
     for temp in (0.0, 0.5):
-        out = (generate(prompt, temp) or "").strip().strip('"').split("\n")[0].strip()
+        try:
+            out = (generate(prompt, temp) or "").strip().strip('"').split("\n")[0].strip()
+        except NotRecorded:
+            return None, [{"name": "note_left_out", "ok": False, "why": "not_recorded"}]
         ok, _ = explain.validate(out, facts)
         if ok and not is_english(out, masked):
             ok = False  # the model handed the original back (seen with Chinese notes)
         if ok:
-            en = explain.TOKEN.sub(lambda m: facts[m.group(1)][1] if facts[m.group(1)][0] == "text"
-                                   else facts[m.group(1)][1].isoformat(), out)
+            en = explain.TOKEN.sub(lambda m: facts[m.group(1)][1], out)
             break
     if en is None:
-        return None, [{"name": "note_numbers", "ok": False, "why": "translation changed a number"}]
+        return None, [{"name": "note_left_out", "ok": False, "why": "no translation passed the checks"}]
     return en, [{"name": "note_numbers", "ok": numbers(en) == numbers(text)},
                 {"name": "note_safety_words", "locked": [v[1] for k, v in facts.items() if k.startswith("TERM")],
                  "ok": all(v[1].lower() in en.lower() for k, v in facts.items() if k.startswith("TERM"))},
@@ -281,10 +362,10 @@ def translate_note(text, lang, generate):
                  "why": None if negation(text, lang) == negation(en, "en") else "a 'no / not' appears in only one version"}]
 
 
-def back_translate(english, lang, generate):
+def back_translate(english, lang, generate, today):
     if lang == "en":
-        return english, True
-    out_lines, ok_all = [], True
+        return english, True, None
+    out_lines, ok_all, reason = [], True, None
     lines = english.split("\n")
     for i, line in enumerate(lines):
         s = line.strip()
@@ -292,13 +373,16 @@ def back_translate(english, lang, generate):
         if not s or i == 0 or s.startswith("Thank you,") or i >= len(lines) - 2 or re.fullmatch(r"[\d()+\- .]+", s):
             out_lines.append(line)
             continue
-        masked, facts = explain.mask(line, date.today())
+        masked, facts = explain.mask(line, today)
         masked, terms = lock_terms_en(masked, lang)
         facts.update(terms)
-        tr, why = explain.translate_locked(masked, facts, lang, generate)
+        try:
+            tr, why = explain.translate_locked(masked, facts, lang, generate)
+        except NotRecorded:
+            tr, why = None, "not_recorded"
         if tr is None:
-            ok_all = False
+            ok_all, reason = False, why
             out_lines.append("⚠ " + line)
         else:
             out_lines.append(tr)
-    return "\n".join(out_lines), ok_all
+    return "\n".join(out_lines), ok_all, reason

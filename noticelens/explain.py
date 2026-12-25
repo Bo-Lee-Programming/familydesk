@@ -11,6 +11,7 @@ import json
 import re
 from datetime import date
 
+from .pipeline import NotRecorded
 from .verify import find_dates, find_money
 
 LANGS = {
@@ -65,9 +66,10 @@ def num_kind(text, s, e):
 
 
 def mask(sentence, today):
-    """Replace facts with placeholders. Returns (masked_text, {token: ("date", date) | ("text", str)})."""
+    """Replace facts with placeholders. Returns (masked_text, {token: ("date", date) | ("text", str)}).
+    today=None: a parent's own note. Dates stay as the parent typed them ("1/12" is Dec 1 in Spanish, Jan 12 in English)."""
     spans = []
-    for d, s, e in find_dates(sentence, today):
+    for d, s, e in find_dates(sentence, today) if today else []:
         wd = re.search(r"\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s*$", sentence[:s], re.I)
         spans.append((wd.start() if wd else s, e, "DATE", ("date", d)))  # our formatter adds the weekday itself
     for v, s, e in find_money(sentence):
@@ -160,18 +162,20 @@ def explain(items, lang, today, generate):
     for it in items:
         ms, sfacts = mask(it.get("sentence") or "", today)
         mt, tfacts = mask(it.get("task") or "", today)
-        task, why1 = translate_locked(mt, tfacts, lang, generate)
-        sent, why2 = translate_locked(ms, sfacts, lang, generate)
+        try:
+            task, why1 = translate_locked(mt, tfacts, lang, generate)
+            sent, why2 = translate_locked(ms, sfacts, lang, generate)
+        except NotRecorded:
+            task, why1, sent, why2 = None, "not_recorded", None, "not_recorded"
         facts = []
         if it.get("deadline"):
             facts.append(f"{lab['due']}: {fmt_date(date.fromisoformat(it['deadline']), lang)}")
         if it.get("amount"):
             facts.append(f"{lab['amount']}: {it['amount']}")
         facts.append(lab["req"] if it.get("required") else lab["opt"])
-        if task is not None and sent is not None:
-            out.append({"ok": True, "task": task, "sentence": sent, "facts": facts})
-        else:
-            out.append({"ok": False, "why": why1 or why2, "facts": facts})
+        # each part stands on its own: a sentence that fails its check does not take a good title down with it
+        out.append({"ok": task is not None and sent is not None, "task": task, "sentence": sent, "facts": facts,
+                    "why": why1 or why2})
     return out
 
 

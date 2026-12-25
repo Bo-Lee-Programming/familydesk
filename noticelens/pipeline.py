@@ -1,5 +1,7 @@
 """Photo -> quality check -> local model transcript -> local model extraction -> verification."""
 import base64
+import functools
+import hashlib
 import io
 import json
 import os
@@ -45,6 +47,20 @@ class ServiceDown(Exception):
     pass
 
 
+class NotRecorded(ServiceDown):
+    """The no-install browser demo has no recorded answer for this question. It never makes one up."""
+
+
+# Browser demo and tests: {key: the local model's real answer}. None = ask the local model.
+RECORDED = None
+
+
+def answer_key(prompt, photo_sha, as_json, temperature):
+    """The question, and which uploaded file it is about. The file's own hash, not the picture we re-encode for the
+    model: the same photo re-encodes to different PNG bytes in a browser and on a desktop."""
+    return hashlib.sha256(json.dumps([MODEL, prompt, photo_sha, bool(as_json), float(temperature)]).encode()).hexdigest()[:32]
+
+
 def quality(img):
     """Sharpness of the text strokes: the 99.5th-percentile edge strength (0-255).
     Looks only at the strongest edges, so a table or background around the paper does not drag it down.
@@ -66,6 +82,8 @@ def quality(img):
 
 
 def health():
+    if RECORDED is not None:
+        return {"ok": True, "recorded": True, "model": MODEL, "error": None}
     try:
         with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=3) as r:
             names = [m["name"] for m in json.loads(r.read()).get("models", [])]
@@ -75,7 +93,17 @@ def health():
             "error": None if MODEL in names else "model_not_installed"}
 
 
-def _call(prompt, img_b64, as_json, temperature=0):
+def _call(prompt, photo, as_json, temperature=0):
+    """photo: None, or (sha256 of the uploaded file, function that returns the picture as base64 PNG)."""
+    key = answer_key(prompt, photo[0] if photo else None, as_json, temperature)
+    if RECORDED is not None:
+        if key not in RECORDED:
+            raise NotRecorded("not_recorded")
+        return RECORDED[key]
+    return _ask_ollama(prompt, photo[1]() if photo else None, as_json, temperature)
+
+
+def _ask_ollama(prompt, img_b64, as_json, temperature):
     body = {"model": MODEL, "prompt": prompt, "images": [img_b64] if img_b64 else [], "stream": False,  # noqa
             "options": {"temperature": temperature, "num_ctx": 4096, "seed": 7}, "keep_alive": "15m"}
     if as_json:
@@ -104,6 +132,8 @@ def clean_transcript(t):
         line = re.sub(r"\s*\|\s*$", "", line)
         line = re.sub(r"\s*\|\s*", " | ", line)
         out.append(line.replace("**", ""))
+    if len(out) == 1 and out[0].count(" | ") >= 2:  # the whole page came back as one "table row": the bars are line breaks
+        out = out[0].split(" | ")
     # the model sometimes appends "UNREADABLE" for a part it could not read, or copies "cut here" marks
     while out and out[-1].strip().upper() in ("UNREADABLE", "CUT HERE", ""):
         out.pop()
@@ -150,6 +180,19 @@ def merge_same_sentence(items):
     return out
 
 
+def _png_b64(img):
+    img = img.copy()
+    img.thumbnail((1600, 1600))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _down(e):
+    known = str(e) if str(e) in ("model_not_installed", "not_recorded") else "service_down"
+    return {"ok": False, "error": known, "detail": str(e), "url": OLLAMA_URL, "model": MODEL}
+
+
 def analyze(image_bytes, today=None, force=False):
     today = today or date.today()
     t0 = time.time()
@@ -161,17 +204,14 @@ def analyze(image_bytes, today=None, force=False):
     sharp = quality(img)
     if sharp < BLUR_MIN and not force:
         return {"ok": False, "error": "too_blurry", "sharpness": sharp, "threshold": BLUR_MIN}
-    img.thumbnail((1600, 1600))
-    buf = io.BytesIO()
-    img.save(buf, "PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode()
+    photo = (hashlib.sha256(image_bytes).hexdigest(), functools.cache(lambda: _png_b64(img)))
     try:
-        transcript = clean_transcript(_call(TRANSCRIBE, b64, False))
+        transcript = clean_transcript(_call(TRANSCRIBE, photo, False))
         if transcript.upper().startswith("UNREADABLE") or len(transcript) < 15:
             return {"ok": False, "error": "unreadable", "sharpness": sharp, "transcript": transcript}
-        raw = _call(extract_prompt(today), b64, True)
+        raw = _call(extract_prompt(today), photo, True)
     except ServiceDown as e:
-        return {"ok": False, "error": "model_not_installed" if str(e) == "model_not_installed" else "service_down", "detail": str(e), "url": OLLAMA_URL, "model": MODEL}
+        return _down(e)
     return _finish(transcript, raw, today, t0, sharp)
 
 
@@ -189,7 +229,7 @@ def analyze_text(text, today=None):
                            "If the text is not a notice or message to families, use status not_a_notice."))
         raw = _call(prompt + "\n\nThe message (text, not an image):\n" + transcript, None, True)
     except ServiceDown as e:
-        return {"ok": False, "error": "model_not_installed" if str(e) == "model_not_installed" else "service_down", "detail": str(e), "url": OLLAMA_URL, "model": MODEL}
+        return _down(e)
     return _finish(transcript, raw, today, t0, None)
 
 
@@ -227,4 +267,4 @@ def explain_items(items, lang, today=None):
     try:
         return {"ok": True, "lang": lang, "items": explain.explain(items, lang, today, lambda p, t: _call(p, None, False, t))}
     except ServiceDown as e:
-        return {"ok": False, "error": "model_not_installed" if str(e) == "model_not_installed" else "service_down", "detail": str(e), "url": OLLAMA_URL, "model": MODEL}
+        return _down(e)

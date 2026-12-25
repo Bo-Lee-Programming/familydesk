@@ -34,9 +34,10 @@ function childChip(name) {
 }
 const docById = (id) => S.docs.find((d) => d.id === id);
 const itemById = (id) => S.items.find((i) => i.id === id);
+const unreadTitle = (d) => t(d.source === "photo" && d.error !== "not_recorded" ? "unreadable_photo" : "not_read");
 function docTitle(d) {
   if (!d) return "";
-  if (d.error) return t("unreadable_photo");
+  if (d.error) return unreadTitle(d);
   const first = (d.transcript || "").split("\n")[0].replace(/\s*\|.*/, "");
   return first.slice(0, 60) || d.filename;
 }
@@ -45,8 +46,33 @@ const LABEL_CLS = { checked: "st-checked", corrected: "st-corrected", computed: 
 
 async function api(path, body, raw) {
   const opt = body === undefined ? {} : { method: "POST", body: raw ? body : JSON.stringify(body) };
-  try { return await (await fetch(path, opt)).json(); } catch { return { ok: false, error: "server_unreachable" }; }
+  try {
+    if (window.FD) return JSON.parse(new TextDecoder().decode((await FD.call(opt.method || "GET", path, opt.body)).body));  // browser demo (web/)
+    return await (await fetch(path, opt)).json();
+  } catch { return { ok: false, error: "server_unreachable" }; }
 }
+const photoURL = {};     // browser demo only: paper id -> blob address
+async function showPhotos(root) {
+  for (const el of $$("img[data-paper]", root)) {
+    const id = el.dataset.paper;
+    if (!window.FD) { el.src = `/api/doc/${id}/image`; continue; }
+    if (!photoURL[id]) { const r = await FD.call("GET", `/api/doc/${id}/image`); photoURL[id] = URL.createObjectURL(new Blob([r.body], { type: r.type })); }
+    el.src = photoURL[id];
+  }
+}
+/* A short title in the parent's language: written by hand when a rule knows the errand, else the AI's translation. */
+const titleOf = (i) => i.kind === "closure" ? t("school_closed") : i.title ? t("ti_" + i.title) : (LANG !== "en" && XL[i.id]?.task) || i.task;
+/* The line under it: what the paper says, in the parent's language when the translation passed its checks. */
+function saysOf(i) {
+  if (i.kind === "closure") return "";
+  if (LANG === "en") return i.title && i.sentence ? `<div class="says" lang="en">${esc(i.sentence)}</div>` : "";
+  const x = XL[i.id];
+  if (x?.sentence || (i.title && x?.task)) return `<div class="says">${esc(x.sentence || x.task)}</div>`;
+  return i.sentence ? `<div class="says" lang="en"><span class="muted">${t("in_english")}:</span> ${esc(i.sentence)}</div>` : "";
+}
+const first = (n) => (n || "").split(" ")[0];
+const groupName = (g) => t("grp_" + g.replace(/ club$/, "").replace(/ /g, "_"), {}, g);
+const samples = () => INFO.recorded ? INFO.samples || {} : {};
 
 /* ---------- load / render ---------- */
 async function load() {
@@ -64,27 +90,51 @@ function render() {
 function go(p) { page = p; render(); window.scrollTo(0, 0); }
 
 /* ---------- This week ---------- */
+const PILE = ["trip", "conf", "lunch", "concert", "iep", "report"];  // static/pile: small pictures of the fictional sample papers
+function flow(left) {
+  // the first screen: the pile of papers on one side, the one plan it becomes on the other
+  const b = S.brief, docs = S.docs.filter((d) => d.source === "photo" && !d.error), empty = !S.docs.length && left === undefined;
+  const pics = docs.length && left === undefined ? docs.slice(-6).map((d) => `<img data-paper="${d.id}" alt="">`) : PILE.slice(0, left === undefined ? 6 : Math.min(6, left)).map((p) => `<img src="pile/${p}.jpg" alt="">`);
+  const tiles = empty ? [] : [
+    ["todo", b.todo, t("tile_todo", { n: b.todo }), "calendar"], ["money", money(b.money), t("tile_money"), "calendar"],
+    ["changes", b.changes, t("tile_changes", { n: b.changes }), "attention"], ["conflicts", b.conflicts, t("tile_conflicts", { n: b.conflicts }), "attention"],
+    ["replies", b.replies, t("tile_replies", { n: b.replies }), "replies"], ...(b.waiting ? [["waiting", b.waiting, t("tile_waiting"), "waiting"]] : [])];
+  return `<div class="flow">
+    <div class="pile" aria-hidden="true">${pics.join("")}</div>
+    <div class="pilecap">${left !== undefined ? t("flow_left", { n: left }) : t("flow_papers", { n: empty ? 13 : S.docs.length })}</div>
+    <div class="flowarrow" aria-hidden="true">→</div>
+    <div class="oneplan"><div class="planhead">${t("flow_plan")}</div>
+    ${empty ? `<div class="example">
+        <div>⚠️ ${t("ti_permission")}: <s>${fmtDate("2026-12-01")}</s> → <b>${fmtDate("2026-12-02")}</b></div>
+        <div>⏰ ${t("ti_conference")}: ${t("clash_all")}</div><div>💵 <b>$20.50</b> ${t("tile_money")}</div><div class="small muted">${t("flow_example")}</div></div>`
+    : `<div class="tiles">${tiles.map(([k, n, l, to]) => `<button class="tile tile-${k} ${(+String(n).replace(/[$,]/g, "") || 0) ? "" : "zero"}" data-act="go" data-to="${to}"><b>${n}</b><span>${l}</span></button>`).join("")}</div>`}</div></div>`;
+}
 function viewWeek() {
-  const b = S.brief;
-  const tiles = [
-    ["todo", b.todo, t("tile_todo"), "calendar"], ["money", money(b.money), t("tile_money"), "calendar"],
-    ["changes", b.changes, t("tile_changes"), "attention"], ["conflicts", b.conflicts, t("tile_conflicts"), "attention"],
-    ["replies", b.replies, t("tile_replies"), "replies"]];
   const empty = !S.docs.length;
   return `
   <section class="hero">
-    <div>
-      <h2>${empty ? t("empty_title") : t("brief_head", { name: S.family.parent.split(" ")[0] })}</h2>
-      <p class="muted">${empty ? t("empty_sub") : briefSentence()}</p>
-      <div class="hero-actions">
-        ${empty ? `<button class="btn btn-primary" data-act="go" data-to="inbox">${t("add_first")}</button>
-                   <button class="btn btn-ghost" data-act="demo">${t("load_demo")}</button>`
-                : `<button class="btn btn-ghost" data-act="speak">🔊 ${t("read_aloud")}</button>`}
-      </div>
-    </div>
-    ${empty ? "" : `<div class="tiles">${tiles.map(([k, n, l, to]) => `<button class="tile tile-${k} ${(+String(n).replace(/[$,]/g, "") || 0) ? "" : "zero"}" data-act="go" data-to="${to}"><b>${n}</b><span>${l}</span></button>`).join("")}</div>`}
+    <h2>${empty ? t("flow_head") : t("brief_head", { name: first(S.family.parent) })}</h2>
+    ${flow()}
+    ${empty ? `<div class="hero-actions"><button class="btn btn-primary" data-act="demo">${t("load_demo")}</button>
+        <button class="btn btn-ghost" data-act="go" data-to="inbox">${t("add_first")}</button></div>
+        ${BOOT ? `<div class="busy"><div class="spinner"></div><div id="bootmsg">${BOOT}</div></div>` : ""}<p class="muted">${t("empty_sub")}</p>`
+    : `<p class="muted">${briefSentence()} <button class="linkbtn" data-act="speak">🔊 ${t("read_aloud")}</button></p>`}
   </section>
-  ${empty ? "" : `<section id="attention">${attention()}</section><section><h3>${t("coming_up")}</h3>${agenda(14)}</section>`}`;
+  ${empty ? "" : `<section id="attention">${attention()}</section>${waitingCards()}<section><h3>${t("coming_up")}</h3>${agenda(14)}</section>`}`;
+}
+/* ---------- waiting on the school ---------- */
+function waitingCards() {
+  if (!S.waiting.length) return "";
+  return `<section id="waiting"><h3>⏳ ${t("w_head")}</h3><div class="att-grid">${S.waiting.map((w) => {
+    const letter = S.replies.find((r) => r.id === w.reply_id);
+    const since = w.days === 0 ? t("w_today") : t("w_since", { d: fmtDate(w.sent_on), n: w.days, m: w.school_days });
+    return `<div class="att att-wait"><div class="att-head">${RK_ICON[w.kind]} ${w.none_fit ? t("w_none_fit") : t("rk_" + w.kind)} ${childChip(w.child)}</div>
+      <div class="waitdays"><b>${w.days}</b> <span>${since}</span></div>
+      ${w.followup_sent_on ? `<div class="okc chip">${t("w_follow_sent", { d: fmtDate(w.followup_sent_on) })}</div>` : w.followup_ready ? "" : `<div class="small muted">${t("w_not_yet", { n: 3 })}</div>`}
+      <details class="small"><summary>${t("w_letter")}</summary><pre class="letter">${esc(letter.english)}</pre></details>
+      <div class="row">${w.followup_ready ? `<button class="btn btn-small btn-primary" data-act="followup" data-reply="${w.reply_id}">${t("w_follow")}</button>` : ""}
+      <button class="btn btn-small btn-ghost" data-act="answered" data-reply="${w.reply_id}">${t("w_answered")}</button></div></div>`;
+  }).join("")}</div>${INFO.demo_day ? `<div class="row"><button class="btn btn-small btn-ghost" data-act="later">⏩ ${t("demo_later")}</button> <span class="small muted">${t("demo_day", { d: fmtDate(S.today, { long: 1 }) })}</span></div>` : ""}</section>`;
 }
 function briefSentence() {
   const b = S.brief, parts = [];
@@ -100,24 +150,32 @@ function attention() {
   for (const c of S.changes) {
     const od = docById(c.old_doc), nd = docById(c.new_doc);
     cards.push(`<div class="att att-change"><div class="att-head">⚠️ ${t("date_changed")} ${childChip(c.child)}</div>
-      <div class="att-title">${esc(c.task)}${XL[c.new]?.ok ? `<div class="xl">${esc(XL[c.new].task)}</div>` : ""}</div>
+      <div class="att-title">${esc(titleOf(itemById(c.new)))}</div>
       <div class="change-dates"><s>${fmtDate(c.old_date, { long: 1 })}</s> → <b>${fmtDate(c.new_date, { long: 1 })}</b></div>
       <div class="sbs"><div><span class="small muted">${t("old_paper")} · ${fmtDate(od.letter_date)}</span><q>${esc(c.old_sentence)}</q></div>
       <div><span class="small muted">${t("new_paper")} · ${fmtDate(nd.letter_date)}</span><q class="new">${esc(c.new_sentence)}</q></div></div>
       <div class="small muted">${t("change_note")}</div></div>`);
   }
-  // one card per (paper, clashing event): "4:00 pm, 4:30 pm for Sofia clash with Daniel's concert"
-  const groups = {};
-  for (const c of S.conflicts) {
-    if (!c.option) continue;
-    const k = c.option.doc + ":" + c.with[0];
-    (groups[k] = groups[k] || { o: c.option, ev: itemById(c.with[0]), opts: [] }).opts.push(c.option.text);
+  const askedHere = new Set();
+  for (const c of S.clashes) {  // the server counts these same cards for the number at the top
+    if (c.type === "events") {
+      const [a, b] = c.events.map(itemById);
+      cards.push(`<div class="att att-clash"><div class="att-head">⏰ ${t("time_clash")} · ${fmtDate(c.date, { long: 1 })}</div>
+        <div>${t("clash_events", { a: `${esc(titleOf(a))} ${childChip(a.child)}`, b: `${esc(titleOf(b))} ${childChip(b.child)}` })}</div></div>`);
+      continue;
+    }
+    const ev = itemById(c.event), ask = S.asks.find((x) => x.event === c.event);
+    if (ask) askedHere.add(ask.event);
+    const stuck = !c.free.length && !c.maybe.length;
+    cards.push(`<div class="att att-clash"><div class="att-head">⏰ ${t("time_clash")} · ${fmtDate(c.date, { long: 1 })}</div>
+      <div>${t("clash_text", { opt: esc(c.times.join(", ")), kid: childChip(c.child), ev: esc(titleOf(ev)), kid2: childChip(ev.child), time: fmtTime(ev.time) + (ev.busy_from !== ev.time ? ", " + t("arrive_by", { time: fmtTime(ev.busy_from) }) : "") })}</div>
+      ${stuck ? `<div><b>${t("clash_all")}</b></div>` : ""}
+      ${c.maybe.length ? `<div>${t("clash_maybe", { opt: esc(c.maybe.map((x) => x.text).join(", ")) })}</div>` : ""}${ask ? askGroup(ask) : ""}
+      ${ask ? "" : `<div><button class="btn btn-small btn-primary" data-act="reply" data-kind="conference" data-doc="${c.doc}" data-pre="${stuck ? "none" : c.free[0].time}">${stuck ? t("ask_another") : t("choose_instead", { opt: esc(c.free[0].text) })}</button></div>`}</div>`);
   }
-  for (const g of Object.values(groups)) {
-    const free = S.options.filter((x) => x.doc === g.o.doc && !x.clash.length);
-    cards.push(`<div class="att att-clash"><div class="att-head">⏰ ${t("time_clash")} · ${fmtDate(g.o.date, { long: 1 })}</div>
-      <div>${t("clash_text", { opt: esc(g.opts.join(", ")), kid: childChip(g.o.child), ev: esc(XL[g.ev.id]?.ok ? XL[g.ev.id].task : g.ev.task), kid2: childChip(g.ev.child), time: fmtTime(g.ev.time) })}</div>
-      ${free.length ? `<div><button class="btn btn-small btn-primary" data-act="reply" data-kind="conference" data-doc="${g.o.doc}" data-pre="${free[0].time}">${t("choose_instead", { opt: esc(free[0].text) })}</button></div>` : ""}</div>`);
+  for (const k of S.asks.filter((x) => !askedHere.has(x.event))) {
+    const ev = itemById(k.event);
+    cards.push(`<div class="att att-who"><div class="att-head">❓ ${esc(titleOf(ev))} · ${fmtDate(ev.deadline)}</div>${askGroup(k)}</div>`);
   }
   for (const id of S.brief.needs_child) {
     const d = docById(id);
@@ -127,16 +185,21 @@ function attention() {
   }
   for (const id of S.brief.unread) {
     const d = docById(id);
-    cards.push(`<div class="att att-bad"><div class="att-head">📷 ${t("unreadable_photo")}</div>
+    cards.push(`<div class="att att-bad"><div class="att-head">${d.source === "photo" ? "📷" : "✉️"} ${unreadTitle(d)}</div>
       <div class="small">${t("err_" + (d.error || "unknown"))} ${t("err_help_" + (d.error || "unknown"), {}, "")}</div>
-      <div class="row">${["service_down", "model_not_installed"].includes(d.error) ? `<button class="btn btn-small btn-primary" data-act="retry" data-doc="${id}">${t("try_again")}</button>` : `<button class="btn btn-small btn-ghost" data-act="go" data-to="inbox">${t("retake")}</button>`}
+      <div class="row">${["service_down", "model_not_installed"].includes(d.error) ? `<button class="btn btn-small btn-primary" data-act="retry" data-doc="${id}">${t("try_again")}</button>` : d.error === "not_recorded" ? "" : `<button class="btn btn-small btn-ghost" data-act="go" data-to="inbox">${t("retake")}</button>`}
       <button class="btn btn-small btn-ghost" data-act="deldoc" data-doc="${id}">${t("remove")}</button></div></div>`);
   }
   for (const i of S.plan.filter((x) => x.overdue)) {
-    cards.push(`<div class="att att-bad"><div class="att-head">⌛ ${t("overdue")} ${childChip(i.child)}</div><div>${esc(i.task)} · ${fmtDate(i.deadline)}</div>
+    cards.push(`<div class="att att-bad"><div class="att-head">⌛ ${t("overdue")} ${childChip(i.child)}</div><div>${esc(titleOf(i))} · ${fmtDate(i.deadline)}</div>
       <button class="btn btn-small btn-primary" data-act="reply" data-kind="late" data-doc="${i.doc_id}">${t("write_late")}</button></div>`);
   }
   return cards.length ? `<h3>${t("needs_attention")}</h3><div class="att-grid">${cards.join("")}</div>` : "";
+}
+function askGroup(k) {
+  return k.children.map((n) => `<div class="ask"><b>${t("ask_group", { kid: esc(first(n)), group: esc(groupName(k.group)) })}</b>
+    <div class="small">${t("ask_why", { kid: esc(first(n)), time: fmtTime(k.arrive) })}</div><q lang="en">${esc(k.sentence)}</q>
+    <div class="row">${[["yes", 1], ["no", 0]].map(([w, v]) => `<button class="btn btn-small btn-ghost" data-act="group" data-child="${esc(n)}" data-group="${esc(k.group)}" data-yes="${v}">${t(w)}</button>`).join("")}</div></div>`).join("");
 }
 function agenda(days) {
   const end = new Date(parseISO(S.today)); end.setDate(end.getDate() + days);
@@ -155,14 +218,13 @@ function agenda(days) {
 }
 function row(r) {
   const done = r.state === "done";
-  const x = XL[r.id];
   const icon = r._t === "closure" ? "🏫" : r._t === "event" ? (r.data?.is_transport ? "🚌" : "📅") : (r.amount ? "💵" : "✅");
   const src = (r.sources || []).length > 1 ? `<span class="chip">${t("n_papers", { n: r.sources.length })}</span>` : "";
   return `<div class="arow ${done ? "done" : ""}" data-act="opendoc" data-doc="${r.doc_id}" data-item="${r.id}">
     <span class="aicon">${icon}</span>
-    <div class="abody"><div class="atitle">${esc(r._t === "closure" ? t("school_closed") : r.task)} ${childChip(r.child)}</div>
-      ${x && x.ok ? `<div class="xl">${esc(x.task)}</div>` : ""}
-      <div class="chips">${r.time ? `<span class="chip">${fmtTime(r.time)}</span>` : ""}${r.amount ? `<span class="chip money">${money(r.amount)}</span>` : ""}
+    <div class="abody"><div class="atitle">${esc(titleOf(r))} ${childChip(r.child)}</div>
+      ${saysOf(r)}
+      <div class="chips">${r.time ? `<span class="chip">${fmtTime(r.time)}</span>` : ""}${r.busy_from && r.busy_from !== r.time ? `<span class="chip warnc">${t("arrive_by", { time: fmtTime(r.busy_from) })}</span>` : ""}${r.amount ? `<span class="chip money">${money(r.amount)}</span>` : ""}
       ${r._t === "todo" ? `<span class="chip ${r.required ? "req" : "opt"}">${r.required ? t("required") : t("optional")}</span>` : ""}
       ${r.label && r._t === "todo" ? `<span class="st ${LABEL_CLS[r.label]}">${t("lab_" + r.label)}</span>` : ""}${src}</div></div>
     ${r._t === "todo" ? `<button class="tick ${done ? "on" : ""}" data-act="toggle" data-item="${r.id}" title="${t("mark_done")}">✓</button>` : ""}
@@ -183,7 +245,7 @@ async function explainPlan() {
   const r = await api("/api/explain", { lang: LANG, items });
   if (!r.ok) return;
   r.items.forEach((x, k) => { XL[ids[k]] = x; });
-  if (page === "week" || page === "calendar") render();
+  if ((page === "week" || page === "calendar") && $("#modal").hidden) render();
 }
 
 /* ---------- Inbox ---------- */
@@ -195,7 +257,8 @@ function viewInbox() {
       <span class="drop-icon">📷</span><span class="drop-main">${t("add_photo")}</span><span class="small muted">${t("add_photo_sub")}</span></label>
     <div class="paste"><textarea id="pastebox" placeholder="${t("paste_ph")}"></textarea>
       <div class="row"><select id="whofor"><option value="">${t("auto_child")}</option>${kids.map((c) => `<option>${esc(c.name)}</option>`).join("")}<option value="ALL">${t("all_children")}</option></select>
-      <button class="btn btn-ghost" data-act="paste">${t("add_text")}</button></div></div>
+      <button class="btn btn-ghost" data-act="paste">${t("add_text")}</button></div>
+      ${(samples().messages || []).length ? `<div class="small">${t("try_sample")} ${samples().messages.map((m, k) => `<button class="linkbtn" data-act="samplemsg" data-k="${k}">${esc(m.split("\n").pop().slice(0, 34))}…</button>`).join(" · ")}</div>` : ""}</div>
   </section>
   <div id="busy" class="busy" hidden><div class="spinner"></div><div><b id="busy-t"></b><div class="small muted" id="busy-s"></div></div></div>
   <div id="capmsg"></div>
@@ -206,39 +269,41 @@ function viewInbox() {
 function docCard(d) {
   const n = S.items.filter((i) => i.doc_id === d.id).length;
   return `<button class="doc ${d.error ? "doc-bad" : ""}" data-act="opendoc" data-doc="${d.id}">
-    ${d.source === "photo" ? `<img src="/api/doc/${d.id}/image" alt="">` : `<div class="txticon">✉️</div>`}
+    ${d.source === "photo" ? `<img data-paper="${d.id}" alt="">` : `<div class="txticon">✉️</div>`}
     <div class="dbody"><div class="dtitle">${esc(docTitle(d))}</div>
       <div class="chips">${d.error ? `<span class="chip bad">${t("err_short_" + d.error)}</span>` :
         `<span class="chip">${KIND_ICON[d.kind] || "📄"} ${t("kind_" + d.kind)}</span>${childChip(d.child)}<span class="chip">${t("n_items", { n })}</span>`}
       ${d.letter_date ? `<span class="muted small">${fmtDate(d.letter_date)}</span>` : ""}</div></div></button>`;
 }
 async function capture(files) {
+  const done = [];
   for (const [k, f] of files.entries()) {
     busy(files.length > 1 ? t("reading_n", { i: k + 1, n: files.length }) : t("reading"), f.name);
     const buf = await prepare(f);
     const r = await api(`/api/capture?name=${encodeURIComponent(f.name)}&child=${encodeURIComponent($("#whofor")?.value || "")}`, buf, true);
-    after(r);
+    done.push(r);
   }
-  busy(); load();
+  busy(); await load(); after(done.find((r) => !r.ok) || done.at(-1));  // draw first: drawing clears the message
 }
 async function pasteText() {
   const text = $("#pastebox").value.trim();
   if (!text) return;
   busy(t("reading"), t("pasted"));
   const r = await api("/api/paste", { text, child: $("#whofor").value });
-  busy(); after(r); load();
+  busy(); await load(); after(r);
 }
 function after(r) {
   const el = $("#capmsg"); if (!el) return;
   if (r.ok) el.innerHTML = `<div class="okmsg">✓ ${t("added", { kind: t("kind_" + r.kind) })} ${childChip(r.child)}</div>`;
   else if (r.error === "duplicate") { el.innerHTML = `<div class="alert"><b>${t("err_duplicate")}</b> <button class="btn btn-small btn-ghost" data-act="opendoc" data-doc="${r.doc_id}">${t("open_it")}</button></div>`; bind(el); }
-  else el.innerHTML = `<div class="alert ${["service_down", "model_not_installed", "server_unreachable"].includes(r.error) ? "bad" : ""}"><b>${t("err_" + r.error)}</b><div class="small">${t("err_help_" + r.error)}</div><div class="small">${t("kept")}</div></div>`;
+  else el.innerHTML = `<div class="alert ${["service_down", "model_not_installed", "server_unreachable", "not_recorded"].includes(r.error) ? "bad" : ""}"><b>${t("err_" + r.error)}</b><div class="small">${t("err_help_" + r.error)}</div><div class="small">${t("kept")}</div></div>`;
 }
 function busy(title, sub) {
   const b = $("#busy"); if (!b) return;
   b.hidden = !title; if (title) { $("#busy-t").textContent = title; $("#busy-s").textContent = sub || ""; }
 }
 async function prepare(file) {
+  if (INFO.recorded) return file.arrayBuffer();  // recorded answers belong to the exact file: never re-encode it
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
     const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
@@ -258,7 +323,7 @@ function openDoc(id, itemId) {
   const sugg = S.suggestions.filter((s) => s.doc_id === id);
   const spans = items.map((i, k) => ({ k, span: i.data?.span, id: i.id })).filter((x) => x.span);
   modal(`<div class="dd">
-    <div class="dd-text"><h4>${t("what_paper_says")}</h4>${d.source === "photo" ? `<details><summary class="small">${t("show_photo")}</summary><img class="ddimg" src="/api/doc/${d.id}/image"></details>` : ""}
+    <div class="dd-text"><h4>${t("what_paper_says")}</h4>${d.source === "photo" ? `<details><summary class="small">${t("show_photo")}</summary><img class="ddimg" data-paper="${d.id}"></details>` : ""}
       <div class="notice">${highlight(d.transcript || "", spans, itemId)}</div></div>
     <div class="dd-side">
       <h4>${t("what_we_found")}</h4>
@@ -267,12 +332,12 @@ function openDoc(id, itemId) {
         <div><span class="muted small">${t("for")}</span> ${childChip(d.child)} <span class="small muted">${ci.how === "parent" ? t("you_chose") : t("matched_by")}</span>
         <select data-act="setchild2" data-doc="${d.id}"><option value="">${t("change")}</option>${S.family.children.map((c) => `<option>${esc(c.name)}</option>`).join("")}<option value="ALL">${t("all_children")}</option></select></div></div>
       <div class="dd-items">${items.map((i) => `<div class="ditem ${i.id === itemId ? "on" : ""}" data-act="hl" data-item="${i.id}">
-        <div><b>${esc(i.kind === "closure" ? t("school_closed") : i.task)}</b></div>
-        <div class="chips">${i.deadline ? `<span class="chip">${fmtDate(i.deadline)}${i.time ? " " + fmtTime(i.time) : ""}</span>` : `<span class="chip">${t("no_date")}</span>`}
+        <div><b>${esc(titleOf(i))}</b></div>${i.title && i.task !== titleOf(i) ? `<div class="small muted" lang="en">${esc(i.task)}</div>` : ""}
+        <div class="chips">${i.deadline ? `<span class="chip">${fmtDate(i.deadline)}${i.time ? " " + fmtTime(i.time) : ""}</span>` : `<span class="chip">${t("no_date")}</span>`}${i.data?.arrive ? `<span class="chip warnc">${i.data.arrive.group ? esc(groupName(i.data.arrive.group)) + ": " : ""}${t("arrive_by", { time: fmtTime(i.data.arrive.time) })}</span>` : ""}
         ${i.amount ? `<span class="chip money">${money(i.amount)}</span>` : ""}${i.label ? `<span class="st ${LABEL_CLS[i.label]}">${t("lab_" + i.label)}</span>` : ""}</div>
         ${i.superseded_by ? `<div class="small" style="color:var(--warn)">⚠️ ${t("replaced_by", { d: fmtDate(itemById(i.superseded_by)?.deadline, { long: 1 }) })}</div>` : ""}
         ${i.dup_of ? `<div class="small muted">${t("same_as_other")}</div>` : ""}
-        ${i.data?.from_rule === "other_dates" ? `<div class="how small">${t("found_by_rule")}</div>` : i.data?.from_rule === "correction" ? `<div class="how small">${t("found_correction")}</div>` : i.how ? `<div class="how small">${esc(i.how)}</div>` : ""}${i.condition ? `<div class="cond small"><b>${t("only_if")}</b> ${esc(i.condition)}</div>` : ""}</div>`).join("") || `<p class="muted small">${t("no_items")}</p>`}</div>
+        ${i.data?.from_rule === "other_dates" ? `<div class="how small">${t("found_by_rule")}</div>` : i.data?.from_rule === "correction" ? `<div class="how small">${t("found_correction")}</div>` : i.data?.anchor_date && LANG !== "en" ? `<div class="how small">${t("how_from", { d: fmtDate(i.data.anchor_date, { long: 1 }) })}</div>` : i.how ? `<div class="how small">${esc(i.how)}</div>` : ""}${i.condition ? `<div class="cond small"><b>${t("only_if")}</b> ${esc(i.condition)}</div>` : ""}</div>`).join("") || `<p class="muted small">${t("no_items")}</p>`}</div>
       ${formBlock(d, ex)}${reportBlock(ex.report)}
       ${(ex.rejected || []).length ? `<details class="small"><summary>${t("dropped", { n: ex.rejected.length })}</summary>${ex.rejected.map((r) => `<div>• ${esc(r.task)} — <i>${esc(r.quote || "")}</i></div>`).join("")}</details>` : ""}
       ${sugg.length ? `<h4>${t("reply_to_school")}</h4><div class="row">${sugg.map((s) => `<button class="btn btn-small btn-primary" data-act="reply" data-kind="${s.kind}" data-doc="${d.id}">${t("rk_" + s.kind)}</button>`).join("")}</div>` : ""}`}
@@ -314,10 +379,10 @@ function viewCalendar() {
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const its = [...S.plan.filter((i) => i.deadline === iso).map((i) => ({ ...i, _t: "todo" })), ...S.events.filter((e) => e.deadline === iso).map((e) => ({ ...e, _t: e.kind }))]
       .sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
-    const clash = S.options.some((o) => o.date === iso && o.clash.length);
+    const clash = S.clashes.some((c) => c.date === iso);
     cells.push(`<div class="cell ${iso === S.today ? "today" : ""} ${iso < S.today ? "past" : ""} ${S.closures.includes(iso) ? "closedday" : ""}">
       <div class="cdate">${d.toLocaleDateString(LOCALE[LANG], { weekday: "short", day: "numeric", month: d.getDate() === 1 || k === 0 ? "short" : undefined })}${clash ? " ⏰" : ""}</div>
-      ${its.map((i) => `<button class="cev kidb-${kidIndex(i.child)} ${i.state === "done" ? "done" : ""}" data-act="opendoc" data-doc="${i.doc_id}" data-item="${i.id}">${i.time ? fmtTime(i.time) + " " : ""}${esc(i._t === "closure" ? t("no_school") : (XL[i.id]?.ok ? XL[i.id].task : i.task))}${i.amount ? " · " + money(i.amount) : ""}</button>`).join("")}</div>`);
+      ${its.map((i) => `<button class="cev kidb-${kidIndex(i.child)} ${i.state === "done" ? "done" : ""}" data-act="opendoc" data-doc="${i.doc_id}" data-item="${i.id}">${i.time ? fmtTime(i.time) + " " : ""}${esc(i._t === "closure" ? t("no_school") : titleOf(i))}${i.amount ? " · " + money(i.amount) : ""}</button>`).join("")}</div>`);
   }
   return `<div class="calhead"><h3>${t("three_weeks")}</h3><div class="row">${S.family.children.map((c, i) => `<span class="kid kid-${i}">${esc(c.name.split(" ")[0])}</span>`).join("")}<span class="kid kid-all">${t("all_children")}</span>
     <button class="btn btn-small btn-primary" data-act="ics">📅 ${t("export_ics")}</button></div></div>
@@ -335,7 +400,7 @@ function ics() {
     if (i.time) { const tt = i.time.replace(":", "") + "00"; L.push(`DTSTART:${d}T${tt}`, `DURATION:PT1H`); }
     else { const n = parseISO(i.deadline); n.setDate(n.getDate() + 1); L.push(`DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${n.toISOString().slice(0, 10).replace(/-/g, "")}`); }
     L.push(`SUMMARY:${f(`[${(i.child || "").split(" ")[0]}] ${i.kind === "closure" ? "No school" : i.task}${i.amount ? " (" + money(i.amount) + ")" : ""}`)}`,
-      `DESCRIPTION:${f("From the paper: " + (i.sentence || ""))}`, "BEGIN:VALARM", "TRIGGER:-P1D", "ACTION:DISPLAY", `DESCRIPTION:${f(i.task)}`, "END:VALARM", "END:VEVENT");
+      `DESCRIPTION:${f((i.busy_from && i.busy_from !== i.time ? `Arrive by ${i.busy_from}. ` : "") + "From the paper: " + (i.sentence || ""))}`, "BEGIN:VALARM", "TRIGGER:-P1D", "ACTION:DISPLAY", `DESCRIPTION:${f(i.task)}`, "END:VALARM", "END:VEVENT");
   });
   L.push("END:VCALENDAR");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([L.join("\r\n")], { type: "text/calendar" })); a.download = "family-school.ics"; a.click();
@@ -344,10 +409,10 @@ function ics() {
 /* ---------- Replies ---------- */
 function viewReplies() {
   const open = S.suggestions.filter((s) => !s.done), done = S.suggestions.filter((s) => s.done);
-  return `<h3>${t("replies_to_send")}</h3>
+  return `${waitingCards()}<h3>${t("replies_to_send")}</h3>
   <div class="sugg">${open.map((s) => suggCard(s)).join("") || `<p class="muted">${t("no_replies")}</p>`}</div>
   ${done.length ? `<h3>${t("sent")}</h3><div class="sugg">${done.map((s) => suggCard(s, true)).join("")}</div>` : ""}
-  ${S.replies.length ? `<h3>${t("history")}</h3><div class="hist">${S.replies.slice(0, 12).map((r) => `<details class="histrow"><summary>${t("rk_" + r.kind)} ${childChip(r.child)} <span class="chip ${r.state === "sent" ? "okc" : ""}">${t("state_" + r.state)}</span></summary><pre>${esc(r.english)}</pre></details>`).join("")}</div>` : ""}`;
+  ${S.replies.length ? `<h3>${t("history")}</h3><div class="hist">${S.replies.slice(0, 12).map((r) => `<details class="histrow"><summary>${t("rk_" + r.kind)} ${childChip(r.child)} <span class="chip ${r.state === "draft" ? "" : "okc"}">${t("state_" + r.state)}</span></summary><pre>${esc(r.english)}</pre></details>`).join("")}</div>` : ""}`;
 }
 function suggCard(s, done) {
   const d = docById(s.doc_id);
@@ -355,16 +420,20 @@ function suggCard(s, done) {
     <div class="small muted">${esc(docTitle(d))}</div><div class="small">${t("rkd_" + s.kind)}</div></div>
     <button class="btn btn-small ${done ? "btn-ghost" : "btn-primary"}" data-act="reply" data-kind="${s.kind}" data-doc="${s.doc_id}">${done ? t("again") : t("write_it")}</button></div>`;
 }
-const RK_ICON = { conference: "🗓️", form: "✍️", interpreter: "🗣️", early_pickup: "🚗", fee_help: "🤝", question: "❓", late: "⌛" };
+const RK_ICON = { conference: "🗓️", form: "✍️", interpreter: "🗣️", early_pickup: "🚗", fee_help: "🤝", question: "❓", late: "⌛", followup: "⏳" };
 
 async function openReply(kind, docId, pre) {
   const r = await api(`/api/reply/questions?kind=${kind}&doc=${docId}`);
   const d = docById(docId);
   const qs = r.questions || [];
   modal(`<div class="composer"><h3>${RK_ICON[kind] || ""} ${t("rk_" + kind)} ${childChip(d.child)}</h3><p class="small muted">${t("rkd_" + kind)}</p>
-    <form id="qform">${qs.map((q) => question(q, pre)).join("")}</form>
+    <form id="qform">${qs.map((q) => question(q, q.id === "time" ? pre : null)).join("")}</form>
     <div class="row"><button class="btn btn-primary" data-act="compose" data-kind="${kind}" data-doc="${docId}">${t("write_english")}</button></div>
     <div id="draft"></div></div>`);
+  for (const q of qs.filter((x) => x.only_if)) {  // "What would you like instead?" only after "None of these times works"
+    const [name, value] = q.only_if, show = () => { $(`#qform [data-q="${q.id}"]`).hidden = $(`#qform input[name="${name}"]:checked`)?.value !== value; };
+    $$(`#qform input[name="${name}"]`).forEach((el) => el.addEventListener("change", show)); show();
+  }
   // English questions written by the AI: show what each one means before the parent picks it
   const multi = qs.find((q) => q.type === "multi");
   if (multi && LANG !== "en" && ["es", "zh", "vi", "pt"].includes(LANG)) {
@@ -375,9 +444,11 @@ async function openReply(kind, docId, pre) {
 }
 function question(q, pre) {
   const lab = `<div class="qlab">${t(q.label, { amount: money(q.amount) })}</div>`;
-  if (q.type === "choice") return `<div class="q">${lab}<div class="opts">${q.options.map((o, k) => {
-    const on = pre ? o.value === pre : (o.recommended || (k === 0 && !q.options.some((x) => x.recommended) && q.id !== "pay" && q.id !== "help"));
-    const clash = (o.clash || []).map((c) => t("clashes_with", { ev: esc(c.title), kid: esc((c.child || "").split(" ")[0]), time: fmtTime(c.time) })).join(", ");
+  const evName = (c) => esc(c.title_key ? t("ti_" + c.title_key) : c.title);
+  if (q.type === "choice") return `<div class="q" data-q="${q.id}">${lab}<div class="opts">${q.options.map((o, k) => {
+    const on = pre ? o.value === pre : (o.recommended || (k === 0 && !q.options.some((x) => x.recommended) && !["pay", "help", "time"].includes(q.id)));
+    const clash = [...(o.clash || []).map((c) => t("clashes_with", { ev: evName(c), kid: esc(first(c.child)), time: fmtTime(c.time) + (c.arrive ? ", " + t("arrive_by", { time: fmtTime(c.arrive) }) : "") })),
+      ...(o.maybe || []).map((c) => t("maybe_clashes", { ev: evName(c), kid: esc(first(c.child)), time: fmtTime(c.arrive) }))].join(", ");
     return `<label class="opt ${clash ? "warn" : ""}"><input type="radio" name="${q.id}" value="${esc(o.value)}" ${on ? "checked" : ""}> ${esc(t("opt_" + o.value, {}, o.text))}${o.recommended ? ` <span class="chip okc">${t("recommended")}</span>` : ""}${clash ? `<div class="small">⚠️ ${clash}</div>` : ""}</label>`;
   }).join("")}</div></div>`;
   if (q.type === "multi") return `<div class="q">${lab}${q.options.map((o, k) => `<label class="opt"><input type="checkbox" name="${q.id}" value="${esc(o.value)}" ${k < 2 ? "checked" : ""}> ${esc(o.text)}</label>`).join("")}</div>`;
@@ -385,7 +456,7 @@ function question(q, pre) {
   if (q.type === "text") return `<div class="q">${lab}<input name="${q.id}" value="${esc(q.default || "")}"></div>`;
   if (q.type === "info") return `<div class="q">${lab}<div><b>${esc(q.value)}</b></div></div>`;
   if (q.type === "fields") return `<div class="q">${lab}<table class="tbl">${q.fields.map((f, k) => `<tr><td>${esc(f.label)}</td><td>${f.source === "parent_signs" ? `<i class="muted">${t("you_sign")}</i>` : `<input data-field="${k}" value="${esc(f.value || "")}" placeholder="${t("ask_you")}">`}</td></tr>`).join("")}</table><script type="application/json" id="fields-json">${esc(JSON.stringify(q.fields))}</script></div>`;
-  if (q.type === "free") return `<div class="q">${lab}<textarea name="note" lang="${S.family.language}" placeholder="${t("note_ph")}"></textarea></div>`;
+  if (q.type === "free") return `<div class="q">${lab}<textarea name="note" lang="${S.family.language}" placeholder="${t("note_ph")}"></textarea>${(samples().notes?.[S.family.language] || []).length ? `<div class="small">${t("try_sample")} ${samples().notes[S.family.language].map((m) => `<button type="button" class="linkbtn" data-act="samplenote">${esc(m)}</button>`).join(" · ")}</div>` : ""}</div>`;
   return "";
 }
 async function compose(kind, docId) {
@@ -402,10 +473,21 @@ async function compose(kind, docId) {
     f.querySelectorAll("[data-field]").forEach((el) => { fields[+el.dataset.field].value = el.value; }); ans.fields = fields; }
   $("#draft").innerHTML = `<div class="busy"><div class="spinner"></div><div>${t("writing")}</div></div>`;
   const r = await api("/api/reply/draft", { kind, doc: docId, answers: ans });
+  showDraft(r);
+}
+function checkLine(c) {
+  const facts = { facts: esc((c.facts || []).join(", ")) };
+  const label = c.name === "facts_on_paper" ? t(c.ok ? "chk_facts_on_paper" : "chk_facts_missing", facts)
+      + ((c.worked_out || []).length ? `</span> <span class="chk note">= ${t("chk_worked_out", { facts: esc(c.worked_out.join(", ")) })}` : "")
+    : c.name === "note_left_out" ? t(c.why === "not_recorded" ? "chk_note_left_out_rec" : "chk_note_left_out")
+    : c.name === "back_translation" && !c.ok ? t("chk_back_missing") + (c.why === "not_recorded" ? ` (${t("err_short_not_recorded")})` : "") : t("chk_" + c.name);
+  return `<span class="chk ${!c.ok ? "no" : c.note ? "note" : "ok"}">${!c.ok ? "⚠" : c.note ? "👁" : "✓"} ${label}${c.locked && c.locked.length ? ": " + esc([...new Set(c.locked)].join(", ")) : ""}</span>`;
+}
+function showDraft(r) {
   if (!r.ok) { $("#draft").innerHTML = `<div class="alert bad">${t("err_" + (r.error || "unknown"))}<div class="small">${esc(r.detail || "")}</div></div>`; return; }
   const bad = r.checks.filter((c) => !c.ok);
   $("#draft").innerHTML = `
-    <div class="checks">${r.checks.map((c) => `<span class="chk ${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "⚠"} ${t("chk_" + c.name)}${c.locked && c.locked.length ? ": " + esc([...new Set(c.locked)].join(", ")) : ""}</span>`).join("")}</div>
+    <div class="checks">${r.checks.map(checkLine).join("")}</div><p class="small">${t("chk_meaning")}</p>
     ${bad.length ? `<div class="alert bad small">${t("check_failed")}</div>` : ""}
     ${r.guide ? `<h4>✍️ ${t("fill_guide")}</h4><table class="tbl">${r.guide.map((g) => `<tr><td>${esc(g.label)}</td><td><b>${g.value ? esc(g.value) : `<i>${g.source === "parent_signs" ? t("you_sign") : t("ask_you")}</i>`}</b></td></tr>`).join("")}</table>` : ""}
     <div class="sbs letters"><div><h4>${t("english_for_school")}</h4><pre id="eng">${esc(r.english)}</pre></div>
@@ -413,6 +495,12 @@ async function compose(kind, docId) {
     <div class="row"><button class="btn btn-ghost" data-act="copy">📋 ${t("copy")}</button><button class="btn btn-ghost" data-act="print">🖨️ ${t("print")}</button>
       <button class="btn btn-primary" data-act="sent" data-reply="${r.id}">✓ ${t("mark_sent")}</button></div>`;
   bind($("#draft"));
+}
+async function openFollowUp(replyId) {
+  const w = S.waiting.find((x) => x.reply_id === replyId);
+  modal(`<div class="composer"><h3>⏳ ${t("rk_followup")} ${childChip(w.child)}</h3><p class="small muted">${t("rkd_followup")}</p>
+    <div id="draft"><div class="busy"><div class="spinner"></div><div>${t("writing")}</div></div></div></div>`);
+  showDraft(await api(`/api/reply/${replyId}/followup`, {}));
 }
 
 /* ---------- Family ---------- */
@@ -439,6 +527,7 @@ async function saveFamily(addKid) {
 
 /* ---------- events ---------- */
 function bind(root = document) {
+  showPhotos(root);
   $$("[data-act]", root).forEach((el) => {
     const a = el.dataset.act;
     if (el.tagName === "SELECT") { el.onchange = () => act(a, el); return; }
@@ -451,18 +540,29 @@ function bind(root = document) {
 }
 async function act(a, el) {
   const d = el.dataset;
-  if (a === "go") go(d.to === "attention" ? "week" : d.to);
+  if (a === "go") { const at = ["attention", "waiting"].includes(d.to); go(at ? "week" : d.to); if (at) $("#" + d.to)?.scrollIntoView(); }
+  if (a === "group") { await api("/api/group", { child: d.child, group: d.group, yes: d.yes === "1" }); await load(); }
+  if (a === "followup") openFollowUp(+d.reply);
+  if (a === "answered") { await api(`/api/reply/${d.reply}/state`, { state: "answered" }); await load(); }
+  if (a === "later") { await api("/api/demo/later", { days: 3 }); await load(); $("#waiting")?.scrollIntoView(); }
+  if (a === "samplemsg") $("#pastebox").value = samples().messages[+d.k];
+  if (a === "samplenote") $("#qform textarea[name=note]").value = el.textContent;
   if (a === "demo") {
-    $("#main").innerHTML = `<div class="busy"><div class="spinner"></div><div><b id="dl-t">${t("loading_demo")}</b><div class="small muted" id="dl-s">${t("loading_demo_sub")}</div><div class="bar"><i id="dl-bar"></i></div></div></div>`;
+    if (window.FD) { el.disabled = true; await FD.ready; }
     const r = await api("/api/demo/files", { set: "photos" });
-    for (const [k, f] of (r.files || []).entries()) {
-      $("#dl-t").textContent = t("reading_n", { i: k + 1, n: r.files.length }); $("#dl-s").textContent = f.split("/").pop();
-      $("#dl-bar").style.width = `${Math.round((k / r.files.length) * 100)}%`;
-      await api("/api/demo/one", { file: f });
+    if (!r.files) return;
+    XL = {}; for (const k in photoURL) delete photoURL[k];
+    S = await api("/api/state"); await homeLanguage();
+    for (const [k, f] of r.files.entries()) {  // the pile shrinks and the plan fills in, paper by paper
+      $("#main").innerHTML = `<section class="hero"><h2>${t("reading_n", { i: k + 1, n: r.files.length })}</h2>${flow(r.files.length - k)}
+        <div class="bar"><i style="width:${Math.round((k / r.files.length) * 100)}%"></i></div><p class="small muted">${esc(f.split("/").pop())} · ${t("flow_example")}</p></section>`;
+      const one = await api("/api/demo/one", { file: f });
+      if (["service_down", "model_not_installed", "server_unreachable"].includes(one.error)) break;
+      S = await api("/api/state");
     }
-    page = "week"; XL = {}; await load();
+    page = "week"; await load(); window.scrollTo(0, 0);
   }
-  if (a === "retry") { busy(t("reading"), ""); const r = await api(`/api/doc/${d.doc}/retry`, {}); busy(); closeModal(); after(r); await load(); }
+  if (a === "retry") { busy(t("reading"), ""); const r = await api(`/api/doc/${d.doc}/retry`, {}); busy(); closeModal(); await load(); after(r); }
   if (a === "emptydemo") { await api("/api/demo/empty", {}); XL = {}; await load(); }
   if (a === "speak") speak();
   if (a === "paste") pasteText();
@@ -484,23 +584,39 @@ async function act(a, el) {
 }
 
 /* ---------- boot ---------- */
-let PHONE = null;
+let PHONE = null, INFO = {}, BOOT = "";
 async function health() {
   const h = await api("/api/health"), el = $("#health");
-  el.className = "pill " + (h.ok ? "pill-ok" : "pill-bad");
-  el.textContent = h.ok ? `● ${t("ai_ready")}` : h.error === "model_not_installed" ? t("err_model_not_installed") : `● ${t("ai_off")}`;
+  el.className = "pill " + (h.recorded ? "pill-rec" : h.ok ? "pill-ok" : "pill-bad");
+  el.textContent = h.recorded ? `● ${t("rec_pill")}` : h.ok ? `● ${t("ai_ready")}` : h.error === "model_not_installed" ? t("err_model_not_installed") : `● ${t("ai_off")}`;
 }
 function applyStatic() {
   document.documentElement.lang = LANG;
   $$("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
+  const b = $("#recbanner"); if (b) b.textContent = t("rec_banner");
+}
+const EMPTY = { today: "2026-11-22", family: { parent: "", language: "es", children: [] }, docs: [], items: [], plan: [], events: [], options: [],
+  changes: [], clashes: [], asks: [], waiting: [], replies: [], suggestions: [], closures: [], brief: { needs_child: [], unread: [] } };
+/* Reading the page in another language makes it the family's language: letters are then translated back into it. (English keeps
+   the family's own language, so an English reader still sees what the Garcias see.) */
+async function homeLanguage() {
+  if (LANG === "en" || S === EMPTY || S.family.language === LANG) return;
+  S.family.language = LANG;
+  await api("/api/family", S.family);
 }
 async function boot() {
-  const info = await api("/api/info"); PHONE = info.phone_url;
   const saved = (() => { try { return localStorage.getItem("fd_lang"); } catch { return null; } })();
-  S = await api("/api/state");
   LANG = new URLSearchParams(location.search).get("lang") || saved || "en";
+  if (!T[LANG]) LANG = "en";
   $("#uilang").value = LANG;
-  $("#uilang").onchange = (e) => { LANG = e.target.value; try { localStorage.setItem("fd_lang", LANG); } catch {} XL = {}; render(); explainPlan(); health(); };
+  $("#uilang").onchange = (e) => { LANG = e.target.value; try { localStorage.setItem("fd_lang", LANG); } catch {} XL = {}; homeLanguage(); render(); explainPlan(); health(); };
+  if (window.FD) {  // browser demo: show the first screen while Python loads inside the page
+    S = EMPTY; BOOT = t("boot_1"); render();
+    try { await FD.ready; } catch (e) { BOOT = `${t("boot_fail")} <span class="small muted">${esc(e.message || e)}</span>`; render(); return; }
+    BOOT = "";
+  }
+  INFO = await api("/api/info"); PHONE = INFO.phone_url;
+  S = await api("/api/state");
   $$("nav button").forEach((b) => b.onclick = () => go(b.dataset.page));
   page = new URLSearchParams(location.search).get("page") || "week";
   render(); health(); explainPlan();

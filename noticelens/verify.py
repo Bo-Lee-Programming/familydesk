@@ -21,7 +21,11 @@ MON = (r"(january|february|march|april|may|june|july|august|september|october|no
 
 def _mk(y, m, d, today):
     try:
-        y = int(y) if y else today.year
+        if not y:  # no year written: the nearest one ("January 8" on a December letter is next year)
+            near = [date(k, int(m), int(d)) for k in (today.year - 1, today.year, today.year + 1)
+                    if not (int(m) == 2 and int(d) == 29 and k % 4)]
+            return min(near, key=lambda x: abs((x - today).days))
+        y = int(y)
         if y < 100:
             y += 2000
         return date(y, int(m), int(d))
@@ -136,7 +140,7 @@ COND_PATTERNS = [
     re.compile(r"\b(?:students|families|parents|residents|those) who [^.;,\n]*", re.I),
     re.compile(r"\bwho want(?:s)? to [^.;,\n]*", re.I),
 ]
-OPTIONAL_WORDS = re.compile(r"\b(optional|if you would like|if you'd like|you may)\b", re.I)
+OPTIONAL_WORDS = re.compile(r"\b(optional|if you would like|if you'd like|you may|(?:have|has) (?:the|a) right to|entitled to|may qualify)\b", re.I)
 REQUIRED_WORDS = re.compile(r"\b(required|must|mandatory)\b", re.I)
 
 
@@ -191,7 +195,7 @@ def check_item(item, transcript, today):
         rel = relative_deadline(transcript[sa:sb], transcript, sa, today)
     if rel:
         res.update(status="computed", reason="relative_date_rule", deadline=rel["deadline"].isoformat(),
-                   how=rel["how"], anchor_span=rel["anchor_span"])
+                   how=rel["how"], anchor_span=rel["anchor_span"], anchor_date=rel["anchor_date"])
         if dl and dl != rel["deadline"]:
             res["model_said"] = dl.isoformat()
     elif not found:

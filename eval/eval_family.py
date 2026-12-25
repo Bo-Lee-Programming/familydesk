@@ -56,7 +56,8 @@ def part_a(runs, today, photos=False):
     for run in range(runs):
         tmp = Path(tempfile.mkdtemp())
         db.DATA, db.DB = tmp, tmp / "eval.db"
-        from familydesk import intake, week
+        from familydesk import intake, replies, week
+        from noticelens import pipeline
         c = db.connect()
         db.reset(c, fam)
         t0 = time.time()
@@ -101,9 +102,35 @@ def part_a(runs, today, photos=False):
         chk["change_detected"] = any(x["old_doc"] == docs["trip"]["id"] and x["new_doc"] == docs["trip_fix"]["id"]
                                      and x["new_date"] == "2026-12-02" for x in st["changes"])
         chk["duplicate_merged"] = any(docs["parentsquare_trip"]["id"] in p["sources"] and len(p["sources"]) > 1 for p in st["plan"])
-        clash_times = sorted(c_["option"]["time"] for c_ in st["conflicts"] if c_.get("option"))
-        free = [o["time"] for o in st["options"] if o["doc"] == docs["conf"]["id"] and not o["clash"]]
-        chk["clash_found"] = clash_times == ["16:00", "16:30"] and free == ["15:30"]
+        want_w, conf = truth["expected_week"], docs["conf"]["id"]
+
+        def clash_times(state):
+            return [o["time"] for o in state["options"] if o["doc"] == conf and o["clash"]]
+
+        def best(state):  # what the conference form recommends
+            q = next(q for q in replies.questions("conference", docs["conf"], state, state["family"]) if q["id"] == "time")
+            return [o["value"] for o in q["options"] if o["recommended"]]
+        ask_name, ask_group = want_w["ask"]
+        chk["band_asked"] = [(a_["children"], a_["group"]) for a_ in st["asks"]] == [([ask_name], ask_group)] \
+            and clash_times(st) == want_w["clash_before_answer"] and best(st) == []
+        answered = {}
+        for yes in (True, False):
+            f2 = json.loads(json.dumps(fam))
+            next(k for k in f2["children"] if k["name"] == ask_name)["activities"] = {ask_group: yes}
+            db.set_family(c, f2)
+            answered[yes] = week.build(c, today)
+        chk["clash_in_band"] = clash_times(answered[True]) == want_w["clash_if_in_band"] and best(answered[True]) == ["none"]
+        chk["clash_not_in_band"] = clash_times(answered[False]) == want_w["clash_if_not_in_band"] and best(answered[False]) == ["15:30"]
+        letter = replies.compose("conference", {"time": "none", "instead": "either", "interpreter": True}, docs["conf"], answered[True],
+                                 dict(fam, language="es"), lambda p, t: pipeline._call(p, None, False, t), today)
+        facts = next((x for x in letter["checks"] if x["name"] == "facts_on_paper"), {"ok": False})
+        chk["none_letter"] = facts["ok"] and "do not work for our family" in letter["english"]
+        chk["none_letter_back"] = next(x["ok"] for x in letter["checks"] if x["name"] == "back_translation")
+        db.set_family(c, fam)
+        chk["cards_match_count"] = all(x["brief"]["conflicts"] == len(x["clashes"]) for x in (st, *answered.values()))
+        chk["letter_dates"] = [k for k, v in readable.items() if docs[k]["letter_date"] == v["letter_date"]]
+        chk["interpreter_optional"] = [i["required"] for i in st["plan"] if i["doc_id"] == docs["iep"]["id"] and i["title"] == "interpreter"] == [0]
+        chk["old_date_gone"] = not any(i["deadline"] == "2026-12-01" for i in st["plan"])
         chk["money_due"] = st["brief"]["money"]
         chk["money_right"] = abs(st["brief"]["money"] - truth["expected_week"]["money_due"]) < 0.01
         chk["closures"] = st["closures"]
@@ -136,6 +163,14 @@ def part_a(runs, today, photos=False):
         print("run", run, json.dumps({k: (len(v) if isinstance(v, list) and k.endswith(("_right", "_found")) else v)
                                       for k, v in chk.items()}), flush=True)
     return results
+
+
+def below_normal():
+    """Leave the computer usable while this runs (Windows)."""
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x4000)
 
 
 def docs_by_id(st, i):
@@ -205,10 +240,9 @@ def main():
     today = date(2026, 11, 22)
     out = ROOT / "eval" / "results"
     out.mkdir(parents=True, exist_ok=True)
+    below_normal()
     A = [] if a.skip_a else part_a(a.runs, today, a.photos)
     B, caught = ([], {}) if a.skip_b else part_b()
-    if a.photos:
-        L0 = None
     (out / ("family_runs_photos.json" if a.photos else "family_runs.json")).write_text(json.dumps({"A": A, "B": B, "mutations": caught}, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
 
     def pct(x, n):
@@ -219,14 +253,22 @@ def main():
               "| Check | " + " | ".join(f"Run {r['run'] + 1}" for r in A) + " |", "|---|" + "---|" * len(A)]
         def line(name, f):
             L.append(f"| {name} | " + " | ".join(f(r["checks"]) for r in A) + " |")
-        line("Paper type right (11 readable papers)", lambda c: pct(len(c["type_right"]), c["type_total"]))
+        line("Paper type right (10 readable papers of the answer key)", lambda c: pct(len(c["type_right"]), c["type_total"]))
         line("…of which keywords overruled the AI", lambda c: str(len(c["ai_overruled"])))
-        line("Right child (11 papers + 1 pasted message)", lambda c: pct(len(c["child_right"]), c["child_total"]))
+        line("Right child (10 papers + 1 pasted message)", lambda c: pct(len(c["child_right"]), c["child_total"]))
         line("Expected to-dos found (date + errand)", lambda c: pct(len(c["items_found"]), c["items_total"]))
         line("Expected timed events found (date + time)", lambda c: pct(len(c["events_found"]), c["events_total"]))
         line("Changed deadline detected (Dec 1 → Dec 2)", lambda c: "✓" if c["change_detected"] else "✗")
         line("Pasted reminder merged as duplicate", lambda c: "✓" if c["duplicate_merged"] else "✗")
-        line("Conference clash found (4:00, 4:30 clash; 3:30 free)", lambda c: "✓" if c["clash_found"] else "✗")
+        line("Letter dates right (10 dated papers)", lambda c: pct(len(c["letter_dates"]), c["type_total"]))
+        line("Asks \"Is Daniel in the band?\" before recommending a conference time", lambda c: "✓" if c["band_asked"] else "✗")
+        line("…if yes: 3:30, 4:00 and 4:30 all clash, recommends \"none of these times works\"", lambda c: "✓" if c["clash_in_band"] else "✗")
+        line("…if no: 3:30 is free and recommended", lambda c: "✓" if c["clash_not_in_band"] else "✗")
+        line("\"None of these times works\" letter: every date and time is on the school's paper", lambda c: "✓" if c["none_letter"] else "✗")
+        line("…and every line came back in Spanish", lambda c: "✓" if c["none_letter_back"] else "✗")
+        line("Clash count = clash cards shown", lambda c: "✓" if c["cards_match_count"] else "✗")
+        line("\"Right to an interpreter\" shown as optional", lambda c: "✓" if c["interpreter_optional"] else "✗")
+        line("The replaced date (Dec 1) is no longer a to-do", lambda c: "✓" if c["old_date_gone"] else "✗")
         line("Money due = $20.50", lambda c: ("✓ " if c["money_right"] else "✗ ") + f"${c['money_due']}")
         line("School closures (Nov 26, 27)", lambda c: ", ".join(x[5:] for x in c["closures"]))
         line("Blurry photo stopped before AI", lambda c: "✓" if c["blurry_rejected"] else "✗")
