@@ -52,6 +52,7 @@ class NotRecorded(ServiceDown):
 
 
 # Browser demo and tests: {key: the local model's real answer}. None = ask the local model.
+TIMEOUT = 180  # seconds for one answer
 RECORDED = None
 
 
@@ -111,7 +112,7 @@ def _ask_ollama(prompt, img_b64, as_json, temperature):
     req = urllib.request.Request(OLLAMA_URL + "/api/generate", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=180) as r:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read()).get("response", "")
     except urllib.error.HTTPError as e:
         raise ServiceDown("model_not_installed" if e.code == 404 else f"http {e.code}") from e

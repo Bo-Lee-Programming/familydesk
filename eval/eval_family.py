@@ -241,6 +241,8 @@ def main():
     out = ROOT / "eval" / "results"
     out.mkdir(parents=True, exist_ok=True)
     below_normal()
+    from noticelens import pipeline
+    pipeline.TIMEOUT = 900  # a busy computer makes answers late, not wrong
     A = [] if a.skip_a else part_a(a.runs, today, a.photos)
     B, caught = ([], {}) if a.skip_b else part_b()
     (out / ("family_runs_photos.json" if a.photos else "family_runs.json")).write_text(json.dumps({"A": A, "B": B, "mutations": caught}, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
