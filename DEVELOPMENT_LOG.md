@@ -1,7 +1,7 @@
 # Development log: AI-assisted development and how it was checked
 
 FamilyDesk was written with an AI coding assistant (Claude Code). Each contribution below was checked against a known
-result before it was kept. (Earlier entries for the NoticeLens reading engine are in the NoticeLens repository.)
+result before it was kept. (Earlier entries for the NoticeLens reading engine are in `docs/DEVELOPMENT_LOG_NOTICELENS.md`.)
 
 | Date (PST) | AI contribution | How it was checked | What the check found | Decision |
 |---|---|---|---|---|
