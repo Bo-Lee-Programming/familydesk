@@ -127,7 +127,7 @@ demo/                     the fictional Garcia family's papers, expected answers
 eval/, tests/             evaluation with the live model; regression tests
 ```
 
-Prepared for SLAY HACKS 2026 (development period from 2026-11-07). How it was built, in three dated stages:
+Built from November to December 2026. The project existed before December: what was built when, in three dated stages:
 [`docs/START_POINT.md`](docs/START_POINT.md). AI-assisted development and how it was checked:
 [`DEVELOPMENT_LOG.md`](DEVELOPMENT_LOG.md). License: MIT. Third-party: Ollama (MIT), Qwen3-VL 2B (Apache-2.0), Pillow; the browser demo also loads Pyodide (MPL-2.0).
 School, clinic and place names are invented; ParentSquare is a trademark of its owner and is not connected with this project.
